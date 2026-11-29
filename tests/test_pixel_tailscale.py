@@ -60,6 +60,9 @@ class PixelTailscaleTemplateTests(unittest.TestCase):
         self.assertIn("/system/etc/group", script)
         self.assertIn("mount --bind", script)
         self.assertIn("restorecon", script)
+        # Log-state dir: boot env has no HOME, cwd /, no /tmp, so without
+        # TS_LOGS_DIR tailscaled panics "no safe place found to store log state".
+        self.assertIn("TS_LOGS_DIR", script)
 
     def test_render_tailscale_wrapper_script(self):
         wrapper = render_template(
