@@ -18,6 +18,16 @@ MAX_LOG_BYTES={{ pixel_tailscale_log_max_bytes }}
 mkdir -p "$BASE_DIR" "$BIN_DIR" "$RUN_DIR" "$STATE_DIR"
 chmod 700 "$BASE_DIR" "$RUN_DIR" "$STATE_DIR"
 
+# Log-state directory for tailscaled's logpolicy (LogsDir, v1.104.1).
+# The Magisk boot environment has no HOME, runs with cwd /, and Android
+# has no /tmp, so the fallback chain ends in
+# "panic: no safe place found to store log state" and the supervisor
+# restarts tailscaled every 5s forever. TS_LOGS_DIR is honored only if
+# the directory already exists, so create it here. Exported before the
+# supervisor launch so the "run" branch inherits it.
+mkdir -p "${BASE_DIR}/logs"
+export TS_LOGS_DIR="${BASE_DIR}/logs"
+
 # Ensure CLI wrapper exists in /sbin
 cat > /sbin/tailscale <<'EOF'
 #!/system/bin/sh
