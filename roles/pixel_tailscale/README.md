@@ -126,3 +126,10 @@ ansible-playbook site.yml --tags pixel_tailscale
 ```bash
 python3 -m unittest discover tests
 ```
+Requires ansible-core and PyYAML in the Python running the tests. On a
+machine without them, use an isolated venv (delete it when done):
+```bash
+python3 -m venv /tmp/ansible-test-venv
+/tmp/ansible-test-venv/bin/pip install "ansible-core==2.21.6" pyyaml
+/tmp/ansible-test-venv/bin/python -m unittest discover tests
+```
