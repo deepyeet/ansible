@@ -171,7 +171,24 @@ class Manifest:
         # was swallowed by the sink guard, silently losing
         # 100% of Phase 1's manifest usage rows and spills.
         self._ledger_db: sqlite3.Connection | None = None
-        self._ledger_lock = threading.Lock()
+        # Single writer lock for BOTH manifest connections
+        # (2026-11-29 lock-starvation fix): the main connection
+        # and the ledger connection write to the same
+        # rollback-journal DB, and one commit costs ~0.5 s of
+        # fsync on the NAS volume. Phase 1's workers issue ~2
+        # ledger INSERTs per completed call, so without
+        # serialization the ledger connection holds the
+        # SQLite write lock ~100% of the time and the main
+        # connection's 5 s busy_timeout starves it to
+        # 'database is locked' (two crashed runs, ~5 of 952
+        # verdicts persisted). Every manifest write - main
+        # -connection statements via execute()/transaction()
+        # and ledger-sink rows - takes this one lock, so the
+        # two connections never contend at the SQLite level.
+        # RLock: execute() runs inside transaction() scopes
+        # on the same thread. Never hold it while waiting on
+        # a worker future (no phase does).
+        self._write_lock = threading.RLock()
         # a reader (report/stats) during a writer's brief
         # transaction should wait, not die with 'database is locked'
         self.db.execute("PRAGMA busy_timeout = 5000")
@@ -240,10 +257,11 @@ class Manifest:
 
     # ---- generic helpers -------------------------------------------------
     def execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
-        cur = self.db.execute(sql, params)
-        if self._txn_depth == 0:
-            self.db.commit()
-        return cur
+        with self._write_lock:
+            cur = self.db.execute(sql, params)
+            if self._txn_depth == 0:
+                self.db.commit()
+            return cur
 
     @contextlib.contextmanager
     def transaction(self):
@@ -260,43 +278,47 @@ class Manifest:
         whether the whole unit still stands. Writers stay on
         the main thread under the run lock, as everywhere
         else here."""
-        outer = self._txn_depth == 0
-        savepoint = None
-        if outer:
-            self.db.execute("BEGIN IMMEDIATE")
-        else:
-            savepoint = f"b32_sp_{self._txn_depth}"
-            self.db.execute(f"SAVEPOINT {savepoint}")
-        self._txn_depth += 1
+        self._write_lock.acquire()
         try:
-            yield
-        except BaseException:
-            self._txn_depth -= 1
+            outer = self._txn_depth == 0
+            savepoint = None
             if outer:
-                self.db.execute("ROLLBACK")
+                self.db.execute("BEGIN IMMEDIATE")
             else:
-                self.db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
-                self.db.execute(f"RELEASE SAVEPOINT {savepoint}")
-            raise
-        self._txn_depth -= 1
-        try:
-            if outer:
-                self.db.execute("COMMIT")
-            else:
-                self.db.execute(f"RELEASE SAVEPOINT {savepoint}")
-        except BaseException:
-            # COMMIT/RELEASE itself failed (disk full is the
-            # plausible cause): the connection's transaction
-            # state is uncertain, so roll back whatever
-            # remains and resync the depth counter before
-            # propagating, rather than leaving later execute()
-            # calls running inside a lingering transaction.
+                savepoint = f"b32_sp_{self._txn_depth}"
+                self.db.execute(f"SAVEPOINT {savepoint}")
+            self._txn_depth += 1
             try:
-                self.db.execute("ROLLBACK")
-            except Exception:
-                pass
-            self._txn_depth = 0
-            raise
+                yield
+            except BaseException:
+                self._txn_depth -= 1
+                if outer:
+                    self.db.execute("ROLLBACK")
+                else:
+                    self.db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                    self.db.execute(f"RELEASE SAVEPOINT {savepoint}")
+                raise
+            self._txn_depth -= 1
+            try:
+                if outer:
+                    self.db.execute("COMMIT")
+                else:
+                    self.db.execute(f"RELEASE SAVEPOINT {savepoint}")
+            except BaseException:
+                # COMMIT/RELEASE itself failed (disk full is the
+                # plausible cause): the connection's transaction
+                # state is uncertain, so roll back whatever
+                # remains and resync the depth counter before
+                # propagating, rather than leaving later execute()
+                # calls running inside a lingering transaction.
+                try:
+                    self.db.execute("ROLLBACK")
+                except Exception:
+                    pass
+                self._txn_depth = 0
+                raise
+        finally:
+            self._write_lock.release()
 
     def query(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
         return list(self.db.execute(sql, params))
@@ -512,7 +534,7 @@ class Manifest:
         plain per-statement commit is correct here: the
         row must survive the process dying on the very
         next call."""
-        with self._ledger_lock:
+        with self._write_lock:
             self._ledger_conn().execute(
                 "INSERT INTO api_calls (ts, stage, subject, model, tokens_in,"
                 " tokens_out, thoughts, cached, total_tokens, outcome,"
@@ -536,7 +558,7 @@ class Manifest:
         decision_key stamps the spill with the journal key
         of the question it answers (B35 sweep) - without it
         a spill cannot be matched back to its question."""
-        with self._ledger_lock:
+        with self._write_lock:
             self._ledger_conn().execute(
                 "INSERT INTO raw_responses (ts, stage, subject, model,"
                 " raw_text, decision_key)"
