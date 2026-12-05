@@ -4,6 +4,7 @@ run_pipeline.py. Every phase the runner performs is also a
 CLI subcommand (B23):
 
   python -m album_sorter.cli ingest
+  python -m album_sorter.cli sync       # manifest<->disk repair, runs first in run_pipeline
   python -m album_sorter.cli phase1     # needs a Gemini client
   python -m album_sorter.cli group      # needs a Gemini client
   python -m album_sorter.cli merge      # needs a Gemini client
@@ -24,7 +25,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import gates, grouping, ingest as ingest_mod, linkage, merge, phase1, place, rollup
+from . import gates, grouping, ingest as ingest_mod, linkage, merge, phase1, place, rollup, sync as sync_mod
 from .audit import audit_manifest
 from .config import Config
 from .gemini_client import make_client
@@ -33,7 +34,7 @@ from .manifest import Manifest
 from .report import write_report
 from .usage import attach_manifest
 
-MUTATING = {"ingest", "phase1", "group", "merge", "rollup", "link", "gate", "place", "purge"}
+MUTATING = {"ingest", "sync", "phase1", "group", "merge", "rollup", "link", "gate", "place", "purge"}
 
 
 def _client(cfg, man):
@@ -51,6 +52,8 @@ def _client(cfg, man):
 def _dispatch(args, cfg, man) -> None:
     if args.command == "ingest":
         print(json.dumps(ingest_mod.ingest(cfg, man), indent=2))
+    elif args.command == "sync":
+        print(json.dumps(sync_mod.run_sync(cfg, man), indent=2))
     elif args.command == "phase1":
         print(json.dumps(phase1.run_phase1(cfg, man, _client(cfg, man)), indent=2))
     elif args.command == "group":
@@ -181,7 +184,7 @@ PURGE_STAGES = ("merge", "rollup", "linkage", "gate", "name_verify", "grouping")
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="album_sorter")
-    ap.add_argument("command", choices=["ingest", "phase1", "group", "merge", "rollup", "link", "gate", "place", "audit", "report", "stats", "decisions", "purge", "usage"])
+    ap.add_argument("command", choices=["ingest", "sync", "phase1", "group", "merge", "rollup", "link", "gate", "place", "audit", "report", "stats", "decisions", "purge", "usage"])
     ap.add_argument("--dry-run", action="store_true",
                     help="with `place`: compute the plan only, move nothing (backlog B2)")
     ap.add_argument("--central", action="store_true",
