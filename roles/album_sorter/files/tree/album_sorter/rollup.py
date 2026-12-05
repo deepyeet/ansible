@@ -1,4 +1,4 @@
-"""Phase 2 step 2c - trip rollup (v1.5, user decision
+"""Phase 2 step 2c - trip rollup (v1.5, Yiyang's decision
 2026-10-15: "roll trips up into one album").
 
 Sibling episodes that are stops on one trip (a Venetian evening,

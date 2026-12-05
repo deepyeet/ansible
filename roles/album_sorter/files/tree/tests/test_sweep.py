@@ -1,4 +1,4 @@
-"""B29 (user decision, 2026-10-17): the leftover sweep
+"""B29 (Yiyang's decision, 2026-10-17): the leftover sweep
 is age-gated. A loose photo is swept into its own month
 bucket only once its capture time is >= sweep_min_age_days
 old; younger loose photos, timeless ones, and members of

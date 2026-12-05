@@ -33,6 +33,12 @@ class Config:
     # on the pixel share. Dev/test runs leave this unset.
     backup_dir: Path | None = None
 
+    # External library root (/mnt/photos) for the B51
+    # inventory. Container-only: the VM cannot see it at all,
+    # so it defaults to None (disabled) and every inventory
+    # path degrades gracefully when it is unset or unreadable.
+    external_root: Path | None = None
+
     def __post_init__(self):
         if self.backup_dir is None:
             if os.environ.get("ALBUM_BACKUP_DIR"):
@@ -40,6 +46,8 @@ class Config:
             elif os.environ.get("ALBUM_SORTED_DIR"):
                 self.backup_dir = (Path(os.environ["ALBUM_SORTED_DIR"]).parent
                                     / "manifest-backups")
+        if self.external_root is None and os.environ.get("ALBUM_EXTERNAL_ROOT"):
+            self.external_root = Path(os.environ["ALBUM_EXTERNAL_ROOT"])
 
     # Derived assets
     analysis_px: int = 1024          # long edge, analysis copy (fixed v1)
@@ -167,7 +175,7 @@ class Config:
 
     # Phase 2 gates (notability judgment since 2026-10-15;
     # the 100-item count rule was superseded - see spec v1.4)
-    sweep_min_age_days: int = 60                  # KNOB (B29, user decision 2026-10-17): a loose photo is
+    sweep_min_age_days: int = 60                  # KNOB (B29, Yiyang 2026-10-17): a loose photo is
     # swept into its month bucket only once its capture time is
     # at least this old; younger loose photos stay held in
     # 3_Done so late-forming episodes can still claim them

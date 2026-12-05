@@ -110,7 +110,7 @@ def album_inventory(cfg: Config, man: Manifest) -> dict:
         if folder is None or not is_event_album_folder(folder):
             continue
         slot = inv.setdefault(folder, {"span_start": None, "span_end": None,
-                                       "item_count": 0})
+                                       "item_count": 0, "source": "4_Sorted"})
         slot["item_count"] += 1
         ct = row["capture_time"]
         if ct:

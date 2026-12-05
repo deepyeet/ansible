@@ -146,6 +146,6 @@ def test_full_chain_end_to_end_with_stubs():
         assert stats["placed"] == 7
         placed = sorted(p.name for p in cfg.sorted_dir.rglob("*.jpg"))
         assert len(placed) == 7
-        album_files = list((cfg.sorted_dir / "2026 Museum").glob("*.jpg"))
+        album_files = list((cfg.sorted_dir / "2026 July Museum").glob("*.jpg"))
         assert len(album_files) == 6           # suffix stripped at final placement
         assert (cfg.sorted_dir / "__Misc" / "note_x.jpg").exists()

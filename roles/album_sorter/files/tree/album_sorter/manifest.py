@@ -141,6 +141,59 @@ SCHEMA = [
         decision_key TEXT
     )
     """,
+    # B51: external album inventory (/mnt/photos) - the
+    # read-only record of the main family library the gates
+    # consult to prevent parallel albums. Rows are NEVER
+    # deleted: a folder that disappears is marked 'gone'
+    # (Google Photos constraint - the manifest is the record).
+    # external_albums_staging is the refresh scratch buffer
+    # (one transaction swaps it in; a half-finished walk
+    # never commits a partial inventory).
+    """
+    CREATE TABLE IF NOT EXISTS external_albums (
+        source_root TEXT NOT NULL,
+        album_name TEXT NOT NULL,
+        file_count INTEGER NOT NULL DEFAULT 0,
+        span_start TEXT,
+        span_end TEXT,
+        time_source TEXT,
+        time_confidence TEXT,
+        sample_md5s TEXT,
+        first_seen TEXT,
+        last_seen TEXT,
+        status TEXT NOT NULL DEFAULT 'present',
+        fingerprint TEXT,
+        PRIMARY KEY (source_root, album_name)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS external_files (
+        source_root TEXT NOT NULL,
+        album_name TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        file_size INTEGER,
+        file_mtime REAL,
+        filename_time TEXT,
+        PRIMARY KEY (source_root, album_name, file_name)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS external_albums_staging (
+        source_root TEXT NOT NULL,
+        album_name TEXT NOT NULL,
+        file_count INTEGER NOT NULL DEFAULT 0,
+        span_start TEXT,
+        span_end TEXT,
+        time_source TEXT,
+        time_confidence TEXT,
+        sample_md5s TEXT,
+        first_seen TEXT,
+        last_seen TEXT,
+        status TEXT NOT NULL DEFAULT 'present',
+        fingerprint TEXT,
+        PRIMARY KEY (source_root, album_name)
+    )
+    """,
     "CREATE INDEX IF NOT EXISTS idx_decisions_stage ON decisions(stage)",
     "CREATE INDEX IF NOT EXISTS idx_items_status ON items(status)",
     "CREATE INDEX IF NOT EXISTS idx_items_done_name ON items(done_name)",

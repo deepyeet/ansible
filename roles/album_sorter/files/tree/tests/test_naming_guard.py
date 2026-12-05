@@ -58,7 +58,7 @@ def test_unverified_specific_falls_back_to_generic():
                                             "evidence": "generic shoreline"}),
                          [], ep)
         row = man.get_episode(ep)
-        assert out == "album_new" and row["album_name"] == "2026 Lake Outing"
+        assert out == "album_new" and row["album_name"] == "2026 August Lake Outing"
         assert row["name_basis"] == "generic"
         assert "not evidenced in photos" in row["notability_reason"]
 
@@ -80,7 +80,7 @@ def test_verifier_failure_is_safe_not_fatal():
         cfg, man, ep = _fixture(Path(td))
         out = apply_gate(man, cfg, _client(RuntimeError("api down")), [], ep)
         row = man.get_episode(ep)
-        assert out == "album_new" and row["album_name"] == "2026 Lake Outing"
+        assert out == "album_new" and row["album_name"] == "2026 August Lake Outing"
 
 
 def test_basis_coercion():

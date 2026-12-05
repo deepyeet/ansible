@@ -72,8 +72,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from album_sorter import (gates, grouping, ingest as ing, linkage, merge,
-                          phase1, place, rollup, sync as sync_mod)
+from album_sorter import (external as external_mod, gates, grouping,
+                          ingest as ing, linkage, merge, phase1, place,
+                          rollup, sync as sync_mod)
 from album_sorter.config import Config
 from album_sorter.gemini_client import make_client
 from album_sorter.locking import AlreadyRunning, run_lock
@@ -196,6 +197,17 @@ def main() -> int:
             # already on disk, so they minted parallel albums
             # for the same trip. No API calls, no file moves.
             print("sync:", sync_mod.run_sync(cfg, man), flush=True)
+            # Inventory refresh (B51): the external (/mnt/photos)
+            # inventory, same position as sync. Guarded: a
+            # missing root returns 'skipped' and the run
+            # continues on the CSV + manifest registry - the
+            # run must never block on the inventory.
+            try:
+                print("inventory:",
+                      external_mod.refresh_inventory(cfg, man), flush=True)
+            except Exception as e:
+                print(f"inventory: skipped ({type(e).__name__}: {e})",
+                      flush=True)
             print("ingest:", ing.ingest(cfg, man), flush=True)
             print("asset-rebuild:", ing.rebuild_missing_assets(cfg, man), flush=True)
             from album_sorter.clockfix import apply_clock_corrections
