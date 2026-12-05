@@ -74,3 +74,6 @@ album-registry-photos.csv
 /docs/
 __pycache__/
 *.pyc
+
+# Runtime usage ledger (API spend tracking) - local artifact, never committed
+roles/album_sorter/files/tree/usage-ledger.sqlite3
