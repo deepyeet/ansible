@@ -72,7 +72,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from album_sorter import gates, grouping, ingest as ing, linkage, merge, phase1, place, rollup
+from album_sorter import (gates, grouping, ingest as ing, linkage, merge,
+                          phase1, place, rollup, sync as sync_mod)
 from album_sorter.config import Config
 from album_sorter.gemini_client import make_client
 from album_sorter.locking import AlreadyRunning, run_lock
@@ -189,6 +190,12 @@ def main() -> int:
                 print(f"spend cap: ${cfg.spend_cap_usd:.2f} for this batch "
                       f"(${client.spent_usd:.2f} already spent per the ledger; "
                       f"enforced per call by the recording client)", flush=True)
+            # Sync FIRST (B48): repair the manifest to match disk
+            # before any stage reads it - a lost episode record
+            # (Oct 23 recat) made later runs blind to albums
+            # already on disk, so they minted parallel albums
+            # for the same trip. No API calls, no file moves.
+            print("sync:", sync_mod.run_sync(cfg, man), flush=True)
             print("ingest:", ing.ingest(cfg, man), flush=True)
             print("asset-rebuild:", ing.rebuild_missing_assets(cfg, man), flush=True)
             from album_sorter.clockfix import apply_clock_corrections

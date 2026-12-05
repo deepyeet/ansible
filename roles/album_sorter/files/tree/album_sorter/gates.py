@@ -15,22 +15,14 @@ from .config import Config
 from .exemplars import GATE_ANALYSIS_CAP, exemplar_analyses, verify_exemplars
 from .gemini_client import BudgetExceeded, EmptyResponse, GeminiClient, UnparseableOutput, with_retries
 from .manifest import Manifest
+from .naming import BUCKET_NAME, is_bucket_name
+from .sync import album_inventory
 
 YEAR_PREFIX = re.compile(r"^\d{4}\s+")
-# Dumping-ground albums are buckets, not event albums: the yearly
-# Snaps line (incl. "Law Snaps" / "No EXIF ..." variants) and the
-# new monthly buckets must never be registry MATCHES - routine
-# episodes belong in month buckets by rule, not by a model match.
-# (Found live in the 2026-10-15 smoke run: the gate matched three
-# routine episodes to "2026 Snaps" at >= 0.7 confidence.)
-BUCKET_NAME = re.compile(
-    r"^\d{4} .*Snaps$"
-    r"|^\d{4} (January|February|March|April|May|June|July|August|"
-    r"September|October|November|December)$")
-
-
-def is_bucket_name(name: str) -> bool:
-    return bool(BUCKET_NAME.match(name))
+# BUCKET_NAME / is_bucket_name live in naming.py (name policy)
+# and are re-exported here: sync.py needs the same
+# classification for the on-disk album inventory, and gates
+# imports that inventory from sync.
 
 
 def load_registry(cfg: Config) -> list[dict]:
@@ -230,6 +222,34 @@ def episode_aggregates(items: list) -> dict:
                                      agg.get("scene_settings", [])]
             break
     return agg
+
+
+def find_overlap(ep, proposed_name: str | None,
+                 inventory: dict) -> dict | None:
+    """Span-containment check against the on-disk album inventory
+    (B49): does this episode's span sit entirely inside an
+    existing event album's span? A contained span means the new
+    album would run parallel to an older album covering the same
+    days - the Jul 2026 split, where '2026 Los Cabos' /
+    '2026 Las Vegas' were minted next to the existing '2026
+    Family Vacation'. This is a review flag only, never an
+    auto-merge: granularity is the user's call, and same-day
+    containment can be coincidence (two events, one day). The
+    episode's own name is excluded: a proposed name equal to an
+    existing album is a registry match, handled upstream.
+    inventory is album_inventory() output; pure function, no
+    manifest access, so it is unit-testable without a run."""
+    s, e = ep["span_start"], ep["span_end"]
+    if not s or not e:
+        return None
+    for album, inv in inventory.items():
+        if album == proposed_name:
+            continue
+        if (inv["span_start"] and inv["span_end"]
+                and inv["span_start"] <= s and e <= inv["span_end"]):
+            return {"album": album, "span_start": inv["span_start"],
+                    "span_end": inv["span_end"]}
+    return None
 
 
 def verify_specific_name(cfg: Config, man: Manifest, client: GeminiClient,
@@ -478,6 +498,20 @@ def apply_gate(man: Manifest, cfg: Config, client: GeminiClient,
         outcome = "month_bucket"
         fields = dict(outcome="month_bucket", gate_character="routine",
                       notability_reason=reason, name_basis=basis)
+    if outcome == "album_new":
+        # B49 overlap backstop: a new album whose span is fully
+        # contained in an existing album's span runs parallel to
+        # it. Do NOT auto-merge - granularity is the user's call -
+        # but flag it in the reason so the report surfaces it for
+        # human review. The check is deterministic code over the
+        # current inventory, so a journaled verdict replayed on a
+        # later run re-checks against the inventory as it stands.
+        overlap = find_overlap(ep, proposed_full, album_inventory(cfg, man))
+        if overlap is not None:
+            flag = (f"[possible overlap with '{overlap['album']}' "
+                    f"{overlap['span_start']} .. {overlap['span_end']}]")
+            fields["notability_reason"] = (
+                f"{fields.get('notability_reason') or ''} {flag}").strip()
     # The outcome lands on the episode (the persisted skip
     # mechanism, as before); a fresh verdict's journal row
     # is then enriched in the same transaction with the

@@ -1,5 +1,5 @@
 """Phase 4 - per-run report (spec Section 15). An audit artifact:
-The user's review surface before his manual archival steps."""
+Yiyang's review surface before his manual archival steps."""
 from __future__ import annotations
 
 from collections import Counter
@@ -63,6 +63,13 @@ def write_report(cfg: Config, man: Manifest, out_path: Path) -> Path:
         lines += ["", "## Specific names NOT evidenced (generic fallback used)", ""]
         for ep in unverified:
             lines.append(f"- **{ep['album_name']}** - {ep['notability_reason']}")
+    overlaps = [ep for ep in man.all_episodes()
+                if ep["outcome"] == "album_new"
+                and "possible overlap with" in (ep["notability_reason"] or "")]
+    if overlaps:
+        lines += ["", "## Possible overlaps with existing albums (new album's span sits inside an older album's span - check before keeping both)", ""]
+        for ep in overlaps:
+            lines.append(f"- **{ep['album_name']}** {ep['span_start']} .. {ep['span_end']}: {ep['notability_reason']}")
     borderline = [ep for ep in man.all_episodes() if ep["gate_character"] == "borderline"]
     if borderline:
         lines += ["", "## Possible albums (borderline notability - placed in month buckets, promote manually if they deserve albums)", ""]

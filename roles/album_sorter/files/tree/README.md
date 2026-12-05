@@ -5,7 +5,7 @@ reads originals from the NAS share's `3_Done`, decides what
 each photo is and which set it belongs to, and MOVES files
 into `4_Sorted` — into named albums for notable occasions,
 month buckets for everyday photos, and category folders for
-the rest. A human reviews the result and uploads
+the rest. A human (Yiyang) reviews the result and uploads
 from `4_Sorted`; the sorter never talks to Google Photos.
 
 This README describes the system AS BUILT (2026-10-21,
@@ -56,7 +56,8 @@ behavior reference the skill points at.
 Order in `run_pipeline.py` (each stage is also a CLI
 subcommand — see Operations):
 
-1. **Ingest.** Scans `3_Done`, hashes every file (MD5 is
+1. **Sync (manifest<->disk repair; runs first, B48).** Walks `4_Sorted` and repairs the manifest to match disk, before any stage reads it: unknown on-disk files get minimal placed rows (the Nov 29 reconcile, now a stage), NULL capture times are backfilled (PXL filename first, then EXIF/video stamp, then mtime), and album folders with no episode get a reconstructed episode row their items link to, so grouping's ledger sees the album instead of minting a parallel one. Never moves or deletes files; idempotent; takes a pre-sync manifest backup only when it repairs something.
+2. **Ingest.** Scans `3_Done`, hashes every file (MD5 is
    identity), verifies the 8-char filename checksum suffix
    the upstream manager appended (only verified names are
    later stripped), extracts EXIF/ffprobe metadata, and
@@ -67,11 +68,11 @@ subcommand — see Operations):
    changes size after ingest is re-ingested under its true
    identity; placement refuses a source whose size or
    hash no longer matches its record.
-2. **Asset rebuild.** Self-healing sweep: derived assets
+3. **Asset rebuild.** Self-healing sweep: derived assets
    that vanished (cache pruned, crash) are rebuilt from
    originals for unplaced items; a missing original is
    reported, not fatal.
-3. **Clock correction.** Per device (EXIF Make+Model,
+4. **Clock correction.** Per device (EXIF Make+Model,
    Software fallback), offset = median(GPS UTC − local
    reading) over items carrying both stamps; a mid-stream
    clock reset shows up as two tight offset clusters and
@@ -81,7 +82,7 @@ subcommand — see Operations):
    Devices with <3 GPS samples stay unanchored — until
    GPS-tagged photos enter intake, this stage is a no-op
    on real data (backlog B15).
-4. **Phase 1 — classify + analyze (one call per item,
+5. **Phase 1 — classify + analyze (one call per item,
    Flash-Lite).** Category first: PHOTO / MISC / MEDICAL
    (deterministic pre-rules for screenshots, documents,
    collages; the model decides the rest). Photos get a
@@ -92,7 +93,7 @@ subcommand — see Operations):
    item stays `ingested` with the error recorded and the
    next run retries it; if every item fails, the run
    aborts loudly instead of proceeding on an empty state.
-5. **Grouping (Flash — decided B11 on measured cost and
+6. **Grouping (Flash — decided B11 on measured cost and
    agreement with Pro).** Time-ordered windows (150 items,
    stride 75) over the analyzed photo stream; the model
    proposes episodes; deterministic code validates,
@@ -107,16 +108,16 @@ subcommand — see Operations):
    windows or across runs still forms one episode. A
    completed grouping is checkpointed (see Resume support
    below): an unchanged-input relaunch skips it outright.
-6. **Merge pass.** Model-checked pass over episode pairs
+7. **Merge pass.** Model-checked pass over episode pairs
    that are close in time and description; seam-split
    episodes fuse. Iterates until stable (max 3 passes).
    Verdicts — including "kept separate" — are journaled
    (see Resume support below).
-7. **Trip rollup.** Episodes chained by travel signals and
+8. **Trip rollup.** Episodes chained by travel signals and
    short gaps fuse into ONE album per trip ("roll trips up
    into one album" — the user's rule; Los Cabos is one
    456-photo album, not five). Verdicts journaled, as merge.
-8. **Linkage.** Loose photos (analyzed, no episode) are
+9. **Linkage.** Loose photos (analyzed, no episode) are
    re-checked against nearby episodes WITH exemplar images
    — the verifier sees up to 4 exemplar photos plus the
    candidate, not just text. Attached or left loose.
@@ -126,7 +127,7 @@ subcommand — see Operations):
    nearest member) extends nomination only within 14 days;
    the GPS veto (>50 km) always applies; at most 5
    candidates per item, nearest first.
-9. **Gates — one decision per episode.**
+10. **Gates — one decision per episode.**
    - *Registry match:* the episode joins an existing album
      from the user's own library registry (1,078 albums
      harvested from his Google Photos DB) ONLY when it is
@@ -144,9 +145,9 @@ subcommand — see Operations):
    - *Naming:* see the evidence policy below.
    - Anything else → month bucket (`YYYY <MonthName>`),
      per the item's own corrected month.
-10. **Placement (deterministic; the only stage that moves
+11. **Placement (deterministic; the only stage that moves
     files).** See Safety + the sweep rule below.
-11. **Audit + report.** The invariant audit runs after
+12. **Audit + report.** The invariant audit runs after
     placement (below); the report lands in `4_Sorted/
     _report-<ts>.md` with per-episode outcomes, borderline
     list, name spot-check sections, token/cost totals.
