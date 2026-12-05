@@ -242,3 +242,36 @@ def rebuild_missing_assets(cfg: Config, man: Manifest) -> dict:
                 cfg.thumb_px, cfg.poster_fraction))
         stats["rebuilt"] += 1
     return stats
+
+
+def rebuild_placed_assets(cfg: Config, man: Manifest,
+                          md5s) -> dict:
+    """Asset coverage for PLACED items (B53 / plan §3.3): a
+    definite code change, not a 'confirm' - rebuild_missing_
+    assets only queries statuses ingested/analyzed/triaged/
+    grouped and sources from done_dir, but placed items'
+    originals are gone from 3_Done, so the source must become
+    final_path and the status filter must change. This is the
+    prerequisite for re-analysis of placed items (and for
+    any future verification against placed items). Same
+    existence check, same builder, different source."""
+    stats = {"checked": 0, "rebuilt": 0, "no_source": 0}
+    for digest in md5s:
+        row = man.get_by_md5(digest)
+        if row is None:
+            stats["no_source"] += 1
+            continue
+        stats["checked"] += 1
+        shard = cfg.assets_dir / digest[:2]
+        if (shard / f"{digest}_a.jpg").exists() and (shard / f"{digest}_t.jpg").exists():
+            continue
+        src = Path(row["final_path"]) if row["final_path"] else None
+        if src is None or not src.exists():
+            stats["no_source"] += 1
+            continue
+        res = _probe(str(src))
+        _build((digest, str(src), str(cfg.assets_dir),
+                res["meta"].duration_s, cfg.analysis_px,
+                cfg.thumb_px, cfg.poster_fraction))
+        stats["rebuilt"] += 1
+    return stats

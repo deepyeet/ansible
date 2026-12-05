@@ -56,7 +56,7 @@ behavior reference the skill points at.
 Order in `run_pipeline.py` (each stage is also a CLI
 subcommand — see Operations):
 
-1. **Sync (manifest<->disk repair; runs first, B48).** Walks `4_Sorted` and repairs the manifest to match disk, before any stage reads it: unknown on-disk files get minimal placed rows (the Nov 29 reconcile, now a stage), NULL capture times are backfilled (PXL filename first, then EXIF/video stamp, then mtime), and album folders with no episode get a reconstructed episode row their items link to, so grouping's ledger sees the album instead of minting a parallel one. Never moves or deletes files; idempotent; takes a pre-sync manifest backup only when it repairs something.
+1. **Sync (manifest<->disk repair; runs first, B48).** Walks `4_Sorted` and repairs the manifest to match disk, before any stage reads it: unknown on-disk files get minimal placed rows (the Nov 29 reconcile, now a stage), NULL capture times are backfilled (PXL filename first, then EXIF/video stamp, then mtime), and album folders with no episode get a reconstructed episode row their items link to, so grouping's ledger sees the album instead of minting a parallel one. Never moves or deletes files; idempotent; takes a pre-sync manifest backup only when it repairs something. The external (`/mnt/photos`) inventory refresh runs immediately after sync (B51): a tiered, fingerprint-gated walk of the external library (Tier 1 all folders, Tier 2 per-file rows for 2026 folders, Tier 3 md5 on demand), flag-only — it feeds `find_overlap` so a new album parallel to an external album gets flagged, never auto-merged. Guarded: a missing root returns "skipped" and a run never blocks if container access goes away.
 2. **Ingest.** Scans `3_Done`, hashes every file (MD5 is
    identity), verifies the 8-char filename checksum suffix
    the upstream manager appended (only verified names are
@@ -342,11 +342,14 @@ full backlog run and all corrections: 0 violations over
 python3 -m album_sorter.cli ingest|phase1|group|merge|rollup|link|gate
 python3 -m album_sorter.cli place [--dry-run]
 python3 -m album_sorter.cli audit|report|stats
+python3 -m album_sorter.cli inventory [--sample <album>]  # B51 external inventory refresh (container-only; skipped when /mnt/photos is missing)
+python3 -m album_sorter.cli reanalyze --episode ID [--dry-run] [--limit N]  # B53 re-analyse placed NULL-analysis items (assets rebuilt from final_path first)
+python3 -m album_sorter.cli regate --episode ID  # B52 return a gated episode to pending for a re-judge
 python3 -m album_sorter.cli decisions          # B32 journal + checkpoints
 python3 -m album_sorter.cli purge [--stage S]  # forget verdicts, force re-judge
 
 # tests (dependency-free runner, auto-discovers test_*.py)
-python3 tests/run_tests.py        # 143/143 as of 2026-10-22
+python3 tests/run_tests.py        # 266/266 as of 2026-12-04 (B50-B55)
 ```
 
 - Sync code VM → container with `~/workspace/bin/

@@ -605,7 +605,7 @@ def test_gate_journals_verdict_and_failed_verify_is_not_a_verdict():
         row = man.get_episode(ep)
         # the failed verification still resolves safely to the
         # generic fallback (B27 semantics unchanged)...
-        assert out == "album_new" and row["album_name"] == "2026 Lake Outing"
+        assert out == "album_new" and row["album_name"] == "2026 August Lake Outing"
         counts = man.decision_counts()
         # ...the gate verdict itself is journaled with its
         # outcome for provenance...
@@ -636,4 +636,4 @@ def test_name_verify_negative_verdict_is_journaled_and_replayed():
         man.update_episode(ep, outcome="pending", album_name=None)
         assert apply_gate(man, cfg, client, [], ep) == "album_new"
         assert calls["verify"] == 1
-        assert man.get_episode(ep)["album_name"] == "2026 Lake Outing"
+        assert man.get_episode(ep)["album_name"] == "2026 August Lake Outing"

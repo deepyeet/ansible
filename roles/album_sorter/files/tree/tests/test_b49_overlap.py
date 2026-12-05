@@ -25,13 +25,36 @@ def _ep(span):
     return {"span_start": span[0], "span_end": span[1]}
 
 
+def test_find_overlap_skips_bucket_albums():
+    # a bucket's span swallows whole months - containment
+    # against '2026 Snaps' or a month folder says nothing
+    # about a parallel event album (pilot: Park Outing
+    # flagged against external '2026 Snaps' only because
+    # April sits inside its four-month span)
+    ep = _ep(("2026-04-05T12:00:00", "2026-04-05T13:00:00"))
+    inv = {"2026 Snaps": {"span_start": "2026-01-05T19:04:03",
+                          "span_end": "2026-05-16T03:58:35",
+                          "item_count": 834, "source": "external"},
+           "2026 April": {"span_start": "2026-04-01T00:00:00",
+                          "span_end": "2026-04-30T23:59:59",
+                          "item_count": 93, "source": "4_Sorted"}}
+    assert find_overlap(ep, "2026 Park Outing", inv) is None
+    # ...and a real event album still flags when it contains
+    inv["2026 Los Cabos"] = {"span_start": "2026-04-01T00:00:00",
+                             "span_end": "2026-04-30T23:59:59",
+                             "item_count": 10, "source": "4_Sorted"}
+    out = find_overlap(ep, "2026 Park Outing", inv)
+    assert out and out["album"] == "2026 Los Cabos"
+
+
 def test_find_overlap_contained_fires():
     out = find_overlap(_ep(("2026-07-19T10:00:00", "2026-07-26T10:00:00")),
                        "2026 Beach Days",
                        _inv(("2026-07-17T22:31:32", "2026-07-29T23:31:33")))
     assert out == {"album": "2026 Los Cabos",
                    "span_start": "2026-07-17T22:31:32",
-                   "span_end": "2026-07-29T23:31:33"}
+                   "span_end": "2026-07-29T23:31:33",
+                   "source": "4_Sorted"}
 
 
 def test_find_overlap_disjoint_misses():
@@ -104,12 +127,13 @@ def test_gate_flags_contained_new_album_and_report_surfaces_it():
         outcome = apply_gate(man, cfg, client, [], eid)
         ep = man.get_episode(eid)
         assert outcome == "album_new", ep["notability_reason"]
-        assert ep["album_name"] == "2026 Beach Days"
-        assert "possible overlap with '2026 Los Cabos'" in ep["notability_reason"]
+        # B50: the proposed name is month-qualified (July span)
+        assert ep["album_name"] == "2026 July Beach Days"
+        assert "possible overlap with album '2026 Los Cabos'" in ep["notability_reason"]
         assert "2026-07-17T22:31:57 .. 2026-07-26T23:37:45" in ep["notability_reason"]
         text = (write_report(cfg, man, Path(td) / "r.md")).read_text()
         assert "## Possible overlaps with existing albums" in text
-        assert "2026 Beach Days" in text
+        assert "2026 July Beach Days" in text
 
 
 def test_gate_no_flag_for_disjoint_album():

@@ -5,6 +5,9 @@ CLI subcommand (B23):
 
   python -m album_sorter.cli ingest
   python -m album_sorter.cli sync       # manifest<->disk repair, runs first in run_pipeline
+  python -m album_sorter.cli inventory # /mnt/photos inventory refresh (B51; skipped when the root is missing)
+  python -m album_sorter.cli reanalyze --episode ID [--dry-run]  # re-analyse placed NULL-analysis items (B53)
+  python -m album_sorter.cli regate --episode ID  # return a gated episode to pending (B52)
   python -m album_sorter.cli phase1     # needs a Gemini client
   python -m album_sorter.cli group      # needs a Gemini client
   python -m album_sorter.cli merge      # needs a Gemini client
@@ -25,7 +28,9 @@ import json
 import sys
 from pathlib import Path
 
-from . import gates, grouping, ingest as ingest_mod, linkage, merge, phase1, place, rollup, sync as sync_mod
+from . import (external as external_mod, gates, grouping,
+               ingest as ingest_mod, linkage, merge, phase1, place, rollup,
+               sync as sync_mod)
 from .audit import audit_manifest
 from .config import Config
 from .gemini_client import make_client
@@ -34,7 +39,7 @@ from .manifest import Manifest
 from .report import write_report
 from .usage import attach_manifest
 
-MUTATING = {"ingest", "sync", "phase1", "group", "merge", "rollup", "link", "gate", "place", "purge"}
+MUTATING = {"ingest", "sync", "phase1", "group", "merge", "rollup", "link", "gate", "place", "purge", "inventory", "reanalyze", "regate"}
 
 
 def _client(cfg, man):
@@ -54,6 +59,58 @@ def _dispatch(args, cfg, man) -> None:
         print(json.dumps(ingest_mod.ingest(cfg, man), indent=2))
     elif args.command == "sync":
         print(json.dumps(sync_mod.run_sync(cfg, man), indent=2))
+    elif args.command == "inventory":
+        # B51: build/refresh the external (/mnt/photos)
+        # inventory. Never blocks the run: a missing root
+        # returns a 'skipped' result, exit 0.
+        sample = getattr(args, "sample", None)
+        if sample:
+            md5s = external_mod.sample_album_md5s(cfg, man, sample)
+            print(json.dumps({"album": sample, "sample_md5s": md5s},
+                             indent=2))
+        else:
+            print(json.dumps(external_mod.refresh_inventory(cfg, man),
+                             indent=2))
+    elif args.command == "reanalyze":
+        # B53: re-analyse placed items with NULL analysis in
+        # the given episodes (the restored-album evidence
+        # hole). Assets are rebuilt from final_path first.
+        episode_ids = [int(e) for e in getattr(args, "episode", [])]
+        if not episode_ids:
+            print(json.dumps({"error": "no --episode given"}))
+            raise SystemExit(2)
+        if getattr(args, "dry_run", False):
+            marks = ", ".join("?" for _ in episode_ids)
+            rows = man.query(
+                "SELECT episode_id, md5, done_name FROM items "
+                "WHERE episode_id IN (" + marks + ") "
+                "AND status = 'placed' AND analysis_json IS NULL "
+                "ORDER BY episode_id, capture_time, md5",
+                tuple(episode_ids))
+            print(json.dumps(
+                {"episodes": episode_ids, "items": len(rows),
+                 "would_analyse": [r["md5"] for r in rows]}, indent=2))
+            return
+        client = _client(cfg, man)
+        md5s = [r["md5"] for r in man.query(
+            "SELECT md5 FROM items WHERE episode_id IN ("
+            + ", ".join("?" for _ in episode_ids) + ") "
+            "AND status = 'placed' AND analysis_json IS NULL",
+            tuple(episode_ids))]
+        assets = ingest_mod.rebuild_placed_assets(cfg, man, md5s)
+        print(json.dumps({"assets": assets}, indent=2))
+        print(json.dumps(phase1.run_reanalysis(
+            cfg, man, client, episode_ids,
+            limit=getattr(args, "limit", None)), indent=2))
+    elif args.command == "regate":
+        # B52: return gated episode(s) to pending so the gate
+        # re-judges them against current evidence.
+        episode_ids = [int(e) for e in getattr(args, "episode", []) or []]
+        if not episode_ids:
+            print(json.dumps({"error": "no --episode given"}))
+            raise SystemExit(2)
+        print(json.dumps([gates.regate_episode(man, eid)
+                          for eid in episode_ids], indent=2))
     elif args.command == "phase1":
         print(json.dumps(phase1.run_phase1(cfg, man, _client(cfg, man)), indent=2))
     elif args.command == "group":
@@ -184,9 +241,15 @@ PURGE_STAGES = ("merge", "rollup", "linkage", "gate", "name_verify", "grouping")
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="album_sorter")
-    ap.add_argument("command", choices=["ingest", "sync", "phase1", "group", "merge", "rollup", "link", "gate", "place", "audit", "report", "stats", "decisions", "purge", "usage"])
+    ap.add_argument("command", choices=["ingest", "sync", "inventory", "reanalyze", "regate", "phase1", "group", "merge", "rollup", "link", "gate", "place", "audit", "report", "stats", "decisions", "purge", "usage"])
     ap.add_argument("--dry-run", action="store_true",
-                    help="with `place`: compute the plan only, move nothing (backlog B2)")
+                    help="with `place`: compute the plan only, move nothing (backlog B2); with `reanalyze`: list the items that would be analysed")
+    ap.add_argument("--episode", action="append", default=None,
+                    help="with `reanalyze` (repeatable): episode id(s) whose placed NULL-analysis items to analyse; with `regate`: the episode id to return to pending")
+    ap.add_argument("--limit", type=int, default=None,
+                    help="with `reanalyze`: cap the items analysed")
+    ap.add_argument("--sample", default=None,
+                    help="with `inventory`: album name to Tier-3 sample (md5 up to 5 files) instead of refreshing")
     ap.add_argument("--central", action="store_true",
                     help="with `usage`: read the shared central ledger "
                          "(all manifests + dev clients) instead of this manifest")

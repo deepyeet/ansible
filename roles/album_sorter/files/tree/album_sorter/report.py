@@ -49,6 +49,31 @@ def write_report(cfg: Config, man: Manifest, out_path: Path) -> Path:
         lines.append(f"- **{ep['album_name'] or '(no album)'}** [{ep['outcome']}] "
                      f"{ep['item_count']} items, {ep['span_start']} .. {ep['span_end']}")
         lines.append(f"  {ep['description'] or ''}")
+    # B50 registry provenance: the CSV is a stale harvest, so
+    # its row count / mtime and the derived-registry count
+    # are shown instead of silently trusted.
+    prov = man.get_meta("registry_provenance")
+    if prov:
+        import json as _json
+        try:
+            p = _json.loads(prov)
+            lines.append(f"Registry: CSV {p.get('csv_rows')} rows "
+                         f"(mtime {p.get('csv_mtime')}) + "
+                         f"{p.get('derived_count')} manifest-derived albums")
+        except Exception:
+            pass
+    # B50 month-qualified names (plan §3.1): every album whose
+    # name carries a month token matching its span - the
+    # report lists them so the qualifier is reviewable.
+    from .naming import is_month_qualified
+    qualified = [ep for ep in man.all_episodes()
+                 if ep["outcome"] == "album_new" and ep["album_name"]
+                 and is_month_qualified(ep["album_name"],
+                                        ep["span_start"], ep["span_end"])]
+    if qualified:
+        lines += ["", "## Month-qualified album names (month inserted after the year - distinguishability, not descriptiveness)", ""]
+        for ep in qualified:
+            lines.append(f"- **{ep['album_name']}** {ep['span_start']} .. {ep['span_end']}")
     specific = [ep for ep in man.all_episodes()
                 if ep["outcome"] == "album_new"
                 and (ep["name_basis"] or "generic") != "generic"]

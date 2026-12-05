@@ -158,6 +158,35 @@ def _classify_one(cfg: Config, client: GeminiClient, row) -> tuple[str, dict, in
     return row["md5"], data, tin, tout
 
 
+def _ensure_schema_stamp(man: Manifest, rows: list) -> dict:
+    """B41 batch-boundary rule, shared by run_phase1 and
+    run_reanalysis: a manifest's analyses belong to the schema
+    version the batch STARTED under. The first write stamps
+    that version into manifest meta; a later run under a
+    different schema with items still unanalysed would mix
+    schemas inside one batch - never an accident, so warn
+    loudly and leave the original stamp standing."""
+    stats: dict = {}
+    if rows:
+        stamp = man.get_meta("phase1_schema_version")
+        if stamp is None:
+            man.set_meta("phase1_schema_version",
+                         str(PHASE1_SCHEMA_VERSION))
+        elif stamp != str(PHASE1_SCHEMA_VERSION):
+            import sys as _sys
+            stats["schema_warning"] = (
+                f"phase1 schema mismatch: this manifest's batch "
+                f"started under schema v{stamp}, the current "
+                f"schema is v{PHASE1_SCHEMA_VERSION}, and "
+                f"{len(rows)} items remain unanalysed - continuing "
+                f"mixes analysis schemas in one batch "
+                f"(batch-boundary rule, B41); this is the "
+                f"operator's explicit choice, never automatic")
+            print(f"WARNING: {stats['schema_warning']}",
+                  file=_sys.stderr)
+    return stats
+
+
 def run_phase1(cfg: Config, man: Manifest, client: GeminiClient,
                limit: int | None = None) -> dict:
     stats = {"processed": 0, "photo": 0, "errors": 0, "deferred": 0,
@@ -170,31 +199,7 @@ def run_phase1(cfg: Config, man: Manifest, client: GeminiClient,
     rows = live
     if limit is not None:
         rows = rows[:limit]
-    # B41 batch-boundary rule: a manifest's analyses belong
-    # to the schema version the batch STARTED under. The
-    # first phase-1 write stamps that version into manifest
-    # meta; a later run under a different schema with items
-    # still ingested would mix schemas inside one batch -
-    # never an accident, so warn loudly in the run report
-    # (stats) and on stderr, and leave the original stamp
-    # standing (it records what the batch began as).
-    if rows:
-        stamp = man.get_meta("phase1_schema_version")
-        if stamp is None:
-            man.set_meta("phase1_schema_version",
-                         str(PHASE1_SCHEMA_VERSION))
-        elif stamp != str(PHASE1_SCHEMA_VERSION):
-            import sys as _sys
-            stats["schema_warning"] = (
-                f"phase1 schema mismatch: this manifest's batch "
-                f"started under schema v{stamp}, the current "
-                f"schema is v{PHASE1_SCHEMA_VERSION}, and "
-                f"{len(rows)} ingested items remain - continuing "
-                f"mixes analysis schemas in one batch "
-                f"(batch-boundary rule, B41); this is the "
-                f"operator's explicit choice, never automatic")
-            print(f"WARNING: {stats['schema_warning']}",
-                  file=_sys.stderr)
+    stats.update(_ensure_schema_stamp(man, rows))
     base = {r["md5"]: (r["tokens_in"], r["tokens_out"], r["error"],
                        r["phase1_attempts"] or 0) for r in rows}
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
@@ -257,4 +262,91 @@ def run_phase1(cfg: Config, man: Manifest, client: GeminiClient,
         raise RuntimeError(
             f"phase1: all {len(rows)} attempted items failed to classify "
             f"(systemic API failure?); items left in 'ingested' for retry")
+    return stats
+
+
+def run_reanalysis(cfg: Config, man: Manifest, client: GeminiClient,
+                   episode_ids, limit: int | None = None) -> dict:
+    """Re-analyse PLACED items (B53 / plan §3.3): the restored
+    albums' items were inserted as minimal placed rows with
+    NULL analysis_json, and run_phase1 only processes
+    'ingested' items, so no naming logic can read them. This
+    mode analyses placed items with NULL analysis_json in the
+    given episodes, at the current phase-1 schema (v2), with
+    the same worker, guards, and parking as run_phase1.
+    Deliberate limits: status and category are NEVER changed
+    (a placed item stays placed; this is not a re-triage),
+    only analysis_json + tokens + error are written. A
+    non-PHOTO verdict writes a minimal marker label
+    ({"v": 2, "category": cat}) so the item is not
+    re-selected on every run - the marker carries no
+    visible_text/objects/scene, so aggregates and grouping
+    read nothing from it. The caller must run
+    rebuild_placed_assets first: the transport resolves the
+    image part to the analysis copy, and placed items have
+    no asset until it is rebuilt from final_path.
+    B38 sequencing: this buys labels at the CURRENT schema;
+    if B38 later adopts enrichment, these items get bought
+    a second time. The pilot (33 items) is small enough
+    that the sequencing question does not block it; the
+    full 296-item set waits on the B38 decision."""
+    stats = {"processed": 0, "photo": 0, "errors": 0, "deferred": 0,
+             "parked": 0, "episodes": len(list(episode_ids))}
+    episode_ids = list(episode_ids)
+    run_id = man.start_run("reanalysis",
+                           {"episodes": episode_ids,
+                            "model": cfg.phase1_model})
+    marks = ", ".join("?" for _ in episode_ids)
+    rows = man.query(
+        "SELECT * FROM items WHERE episode_id IN (" + marks + ") "
+        "AND status = 'placed' AND analysis_json IS NULL "
+        "ORDER BY capture_time, md5", tuple(episode_ids))
+    live = [r for r in rows
+            if (r["phase1_attempts"] or 0) < MAX_PHASE1_ATTEMPTS]
+    stats["parked"] = len(rows) - len(live)
+    rows = live
+    if limit is not None:
+        rows = rows[:limit]
+    stats.update(_ensure_schema_stamp(man, rows))
+    base = {r["md5"]: (r["tokens_in"], r["tokens_out"], r["error"],
+                       r["phase1_attempts"] or 0) for r in rows}
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        futures = {pool.submit(_classify_one, cfg, client, r): r["md5"] for r in rows}
+        for fut in as_completed(futures):
+            md5 = futures[fut]
+            try:
+                md5, data, tin, tout = fut.result()
+            except Exception as e:
+                man.update_item(
+                    md5, error=f"reanalysis: {type(e).__name__}: {e}",
+                    phase1_attempts=base[md5][3] + 1)
+                stats["processed"] += 1
+                stats["deferred"] += 1
+                continue
+            cat = data["category"]
+            b_tin, b_tout, _b_err, _b_att = base[md5]
+            label = data.get("label") if cat == "PHOTO" else None
+            if label:
+                label = {**label, "v": PHASE1_SCHEMA_VERSION}
+            elif cat != "ERROR":
+                # non-PHOTO verdict: marker, not a label (see
+                # docstring) - the item must not be re-bought
+                # on every run
+                label = {"v": PHASE1_SCHEMA_VERSION, "category": cat}
+            man.update_item(
+                md5,
+                analysis_json=json.dumps(label) if label else None,
+                tokens_in=b_tin + tin, tokens_out=b_tout + tout,
+                phase1_attempts=base[md5][3] + 1,
+                error="reanalysis: unparseable category"
+                if cat == "ERROR" else None)
+            stats["processed"] += 1
+            stats["photo"] += int(cat == "PHOTO")
+            stats["errors"] += int(cat == "ERROR")
+    man.finish_run(run_id, str(stats))
+    if rows and stats["deferred"] == len(rows) and any(
+            base[r["md5"]][3] == 0 for r in rows):
+        raise RuntimeError(
+            f"reanalysis: all {len(rows)} attempted items failed to classify "
+            f"(systemic API failure?); items left placed with NULL analysis")
     return stats

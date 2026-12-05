@@ -214,4 +214,5 @@ def test_album_inventory_event_folders_only():
         assert set(inv) == {"2026 Los Cabos"}, inv
         assert inv["2026 Los Cabos"] == {
             "span_start": "2026-07-19T10:00:00",
-            "span_end": "2026-07-26T10:00:00", "item_count": 2}
+            "span_end": "2026-07-26T10:00:00", "item_count": 2,
+            "source": "4_Sorted"}
