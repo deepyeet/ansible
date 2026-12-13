@@ -19,4 +19,31 @@
     name: rpi-eeprom
     state: present
 
+# Tailscale exit node: the Pi advertises itself so tailnet devices can
+# opt in per-device (e.g. phone in China routing via home IP). Nothing
+# routes through it by default; approval is in the Tailscale admin
+# console (Machines -> raspberrypi -> Edit route settings).
+- name: Enable IP forwarding for Tailscale exit node
+  ansible.posix.sysctl:
+    name: "{{ item }}"
+    value: "1"
+    sysctl_file: /etc/sysctl.d/99-tailscale.conf
+    reload: true
+  loop:
+    - net.ipv4.ip_forward
+    - net.ipv6.conf.all.forwarding
+
+- name: Check whether Tailscale exit node is already advertised
+  ansible.builtin.command: tailscale debug prefs
+  register: pi_base_tailscale_prefs
+  changed_when: false
+  check_mode: false
+
+- name: Advertise Tailscale exit node
+  ansible.builtin.command: tailscale set --advertise-exit-node
+  vars:
+    advertised: "{{ (pi_base_tailscale_prefs.stdout | from_json).AdvertiseRoutes | default([], true) }}"
+  when: advertised | intersect(['0.0.0.0/0', '::/0']) | length < 2
+  changed_when: true
+
 
