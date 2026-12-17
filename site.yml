@@ -42,3 +42,10 @@
   ansible.builtin.import_playbook: playbooks/album-sorter.yml
   tags: [album_sorter]
 
+# Tailscale ingress container; deploy/activation is the scoped
+# playbook (playbooks/ingress.yml or site.yml --tags ingress), never
+# an untagged full site.yml run. Enrollment: role README runbook.
+- name: Manage Tailscale ingress container
+  ansible.builtin.import_playbook: playbooks/ingress.yml
+  tags: [ingress]
+

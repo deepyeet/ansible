@@ -1,0 +1,19 @@
+---
+# meta/main.yml for tailscale_ingress
+#
+# Deliberately NO dependencies: unlike torrenter, this role must not
+# pull in geerlingguy.docker or physical_disks. It asserts Docker +
+# compose plugin are present and never installs, configures, or
+# restarts the Docker daemon (Transmission safety).
+galaxy_info:
+  author: Anonymous
+  description: >-
+    Dedicated Tailscale Serve ingress container (kernel mode,
+    path-multiplexed HTTPS to tailnet backends) in root Docker
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Debian
+      versions:
+        - all
+dependencies: []

@@ -1,0 +1,17 @@
+---
+# tasks/main.yml for tailscale_ingress
+#
+# Split mirroring torrenter: validate (always, incl. check mode) ->
+# files (check-mode safe) -> runtime (skipped in check mode). No
+# handlers at all: nothing here may restart the Docker daemon, and
+# template changes are applied by a scoped compose up in runtime.yml.
+
+- name: Validate ingress configuration
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Render ingress stack files
+  ansible.builtin.include_tasks: files.yml
+
+- name: Apply and verify ingress container outside check mode
+  ansible.builtin.include_tasks: runtime.yml
+  when: not ansible_check_mode
