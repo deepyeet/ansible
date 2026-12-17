@@ -55,6 +55,22 @@ docker_daemon_options:
 tailscale_oauth_ephemeral: false
 tailscale_args: "--hostname raspberrypi --ssh"
 
+# --- Tailscale ingress container (roles/tailscale_ingress) ---
+# Routes as data; backend_ip must be a 100.64.0.0/10 literal (role
+# validation rejects LAN/gateway targets). Verify the Pixel 7 tailnet
+# IP/name against the Machines page before first deploy. The one-off
+# tagged auth key goes in vault.yml as
+# vault_tailscale_ingress_auth_key (never here), and is blanked after
+# enrollment. See roles/tailscale_ingress/README.md.
+tailscale_ingress_tailnet_domain: tail1d4696.ts.net
+tailscale_ingress_routes:
+  - name: dikciz
+    mount: /dikciz/
+    backend_name: pixel-7.tail1d4696.ts.net
+    backend_ip: 100.76.109.84
+    backend_port: 19002
+    scheme: http
+
 # --- Host Managed Users ---
 host_managed_users:
   - username: "muse"

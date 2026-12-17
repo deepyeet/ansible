@@ -1,0 +1,95 @@
+---
+# defaults/main.yml for tailscale_ingress
+#
+# Every variable is prefixed tailscale_ingress_* to avoid collisions with
+# the host Tailscale variables (tailscale_args, tailscale_oauth_ephemeral)
+# in group_vars/monolith. See README.md for the enrollment runbook; this
+# role never installs/configures Docker and defines no daemon handler.
+
+# Image pin: exact tag + manifest-list (index) digest, resolved from the
+# Docker Hub registry API on 2026-12-17. v1.106.7 did not exist then
+# (404); v1.106.6 was the newest stable patch and the v1.106 tag resolved
+# to the same digest. `stable`/`latest` lagged on the v1.104 line and
+# must never be used. The linux/arm64 manifest under this index is
+# sha256:2f408510995a9f71d7ba98bd30411a9b2969d8d7126c8d5a7d90821114ab65ab.
+# Upgrades re-resolve tag+digest+arm64 from the registry (README.md);
+# never hand-copy a digest from a web page.
+tailscale_ingress_image_repository: tailscale/tailscale
+tailscale_ingress_image_version: v1.106.6
+tailscale_ingress_image_digest: >-
+  sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
+tailscale_ingress_image_arm64_manifest_digest: >-
+  sha256:2f408510995a9f71d7ba98bd30411a9b2969d8d7126c8d5a7d90821114ab65ab
+
+# Node identity. TS_HOSTNAME=ingress gives MagicDNS
+# ingress.<tailnet_domain> provided the name is free in the tailnet.
+tailscale_ingress_hostname: ingress
+# Tailnet MagicDNS suffix: post-deploy cert check, node DNSName
+# assert, serve Web key assert, and the backend_name suffix
+# cross-check in validation. Set in group_vars/monolith/vars.yml;
+# empty disables the FQDN-shaped checks.
+tailscale_ingress_tailnet_domain: ""
+# Cert check curls ingress:443 from the Pi host. After the ACL
+# narrowing follow-up lands, that needs a Pi-node -> tag:ingress
+# tcp:443 grant; without one, set this false and verify the cert
+# from the connector side instead (README, ACL narrowing).
+tailscale_ingress_verify_cert: true
+
+# Isolated compose project: separate directory, network and volume from
+# the torrenter stack. No published ports; :443 exists only on the
+# node's tailnet interface inside the container netns.
+tailscale_ingress_project_name: ingress
+tailscale_ingress_service_name: ingress
+tailscale_ingress_container_name: tailscale-ingress
+tailscale_ingress_network_name: ingress
+tailscale_ingress_state_volume_name: tailscale-ingress-state
+tailscale_ingress_stack_dir: >-
+  /home/{{ ansible_user }}/ansible_docker/ingress
+
+# One-off, pre-approved, tagged (tag:ingress), non-ephemeral auth key,
+# minted by the user and stored in group_vars/monolith/vault.yml as
+# vault_tailscale_ingress_auth_key. Default empty: no secret in the
+# repo, and after enrollment the vault value is blanked and redeployed
+# so no credential remains on disk. Never use a reusable key here.
+tailscale_ingress_auth_key: "{{ vault_tailscale_ingress_auth_key | default('') }}"
+
+# Routes as data (schema + validation: tasks/validate.yml, README.md).
+# Host-specific backends are declared in group_vars/monolith/vars.yml.
+# Empty here so the role fails closed until routes are declared.
+tailscale_ingress_routes: []
+
+# Resource limits bound a runaway; they are not tuning. tailscaled RSS
+# is typically tens of MB.
+tailscale_ingress_mem_limit: 256m
+tailscale_ingress_cpus: "0.5"
+tailscale_ingress_pids_limit: 128
+# Clean tailscaled shutdown on stop/restart instead of SIGKILL at 10s.
+tailscale_ingress_stop_grace_period: 30s
+# Health endpoint (/readyz, /healthz) binds loopback inside the
+# container only; the image default [::]:9002 is unauthenticated on
+# all interfaces and must not be used. Validation enforces exactly
+# 127.0.0.1:<port>.
+tailscale_ingress_local_addr_port: 127.0.0.1:9002
+
+# Post-deploy waits (seconds are retries x delay in tasks/runtime.yml).
+tailscale_ingress_health_retries: 36
+tailscale_ingress_health_delay_seconds: 5
+tailscale_ingress_cert_retries: 24
+tailscale_ingress_cert_delay_seconds: 5
+
+# Read-only Transmission safety snapshot: container ID +
+# StartedAt of every torrenter container (full container_name set
+# from roles/torrenter/templates/compose.yaml.j2, incl. the
+# profile-gated torrenter-backup; absent containers are skipped)
+# are recorded in preflight, before any file rendering, and
+# asserted unchanged after deploy -- StartedAt catches a restart
+# that keeps the same ID. Template tests pin this list to the
+# torrenter template. Empty list disables the snapshot. The role
+# never runs any mutating command against these containers.
+tailscale_ingress_transmission_containers:
+  - gluetun
+  - transmission
+  - mam-updater
+  - ptp-archiver
+  - transmission-healthcheck
+  - torrenter-backup

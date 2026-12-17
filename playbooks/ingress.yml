@@ -1,0 +1,23 @@
+---
+# playbooks/ingress.yml
+#
+# Scoped deploy of the Tailscale ingress container on the Pi (root
+# Docker, isolated compose project). This is the normal deploy path:
+#   ansible-playbook playbooks/ingress.yml
+#   ansible-playbook playbooks/ingress.yml --check --diff
+# Prefer this scoped path; note an untagged full site.yml run also
+# includes this play (tags filter only with --tags/--skip-tags), so
+# merging the branch activates ingress on the next such run -- see
+# merge timing in the role README. Enrollment prerequisites and
+# the spike gate are in roles/tailscale_ingress/README.md; first deploy is not done
+# until that gate passes, including the actual Muse connector
+# end-to-end. This playbook never touches the Docker daemon config
+# or the Transmission stack.
+- name: Manage Tailscale ingress container
+  hosts: monolith
+  gather_facts: true
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: tailscale_ingress
+      tags: [ingress]
