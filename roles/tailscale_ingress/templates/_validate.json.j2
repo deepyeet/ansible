@@ -1,0 +1,124 @@
+{#-
+  Route/config validation as a pure function: renders a JSON list of
+  error strings (empty = valid). Single source of truth for both the
+  role asserts (tasks/validate.yml renders this via lookup) and
+  tests/ingress/test_templates.py (renders it with Jinja2, providing
+  Ansible's `match` test and `to_json` filter as shims).
+
+  Rules (design section 9): unique slug names; unique well-formed
+  mounts, never "/", no nested/overlapping mounts; backend IP a
+  100.64.0.0/10 (CGNAT) IPv4 literal -- this also keeps declared
+  routes off the LAN/Docker gateway; port 1-65535; scheme http only.
+-#}
+{%- set errors = namespace(list=[]) -%}
+{%- macro err(message) -%}
+  {%- set _ = errors.list.append(message) -%}
+{%- endmacro -%}
+{%- set slug = '^[a-z0-9][a-z0-9-]*$' -%}
+{%- if not (tailscale_ingress_image_version is string
+            and tailscale_ingress_image_version is match('^v[0-9]+\\.[0-9]+\\.[0-9]+$')) -%}
+  {{- err('tailscale_ingress_image_version must be an exact vX.Y.Z tag') -}}
+{%- endif -%}
+{%- if not (tailscale_ingress_image_digest is string
+            and tailscale_ingress_image_digest is match('^sha256:[0-9a-f]{64}$')) -%}
+  {{- err('tailscale_ingress_image_digest must be sha256:<64 hex>') -}}
+{%- endif -%}
+{%- if not (tailscale_ingress_hostname is string
+            and tailscale_ingress_hostname is match(slug)) -%}
+  {{- err('tailscale_ingress_hostname must be a slug') -}}
+{%- endif -%}
+{%- for var_name, value in [
+      ('tailscale_ingress_project_name', tailscale_ingress_project_name),
+      ('tailscale_ingress_container_name', tailscale_ingress_container_name),
+      ('tailscale_ingress_network_name', tailscale_ingress_network_name),
+      ('tailscale_ingress_state_volume_name', tailscale_ingress_state_volume_name)] -%}
+  {%- if not (value is string and value is match('^[a-z0-9][a-z0-9_-]*$')) -%}
+    {{- err(var_name ~ ' must match ^[a-z0-9][a-z0-9_-]*$') -}}
+  {%- endif -%}
+{%- endfor -%}
+{%- if tailscale_ingress_auth_key is not string -%}
+  {{- err('tailscale_ingress_auth_key must be a string (empty after enrollment)') -}}
+{%- elif tailscale_ingress_auth_key != ''
+        and tailscale_ingress_auth_key is not match('^tskey-[A-Za-z0-9_-]+$') -%}
+  {{- err('tailscale_ingress_auth_key must be empty or a tskey- auth key with no whitespace') -}}
+{%- endif -%}
+{%- set routes = tailscale_ingress_routes -%}
+{%- if routes is not sequence or routes is string or routes is mapping -%}
+  {{- err('tailscale_ingress_routes must be a list') -}}
+  {%- set routes = [] -%}
+{%- elif routes | length == 0 -%}
+  {{- err('tailscale_ingress_routes must declare at least one route') -}}
+{%- endif -%}
+{%- set allowed_keys = ['name', 'mount', 'backend_name', 'backend_ip',
+                        'backend_port', 'scheme', 'backend_path_prefix'] -%}
+{%- set names = namespace(list=[]) -%}
+{%- set mounts = namespace(list=[]) -%}
+{%- for route in routes -%}
+  {%- if route is not mapping -%}
+    {{- err('route #' ~ loop.index ~ ' must be a mapping') -}}
+  {%- else -%}
+    {%- for key in route.keys() | list -%}
+      {%- if key not in allowed_keys -%}
+        {{- err('route #' ~ loop.index ~ ': unknown key ' ~ key) -}}
+      {%- endif -%}
+    {%- endfor -%}
+    {%- set name = route.get('name', '') -%}
+    {%- set mount = route.get('mount', '') -%}
+    {%- set backend_name = route.get('backend_name', '') -%}
+    {%- set backend_ip = route.get('backend_ip', '') -%}
+    {%- set backend_port = route.get('backend_port', '') -%}
+    {%- set scheme = route.get('scheme', '') -%}
+    {%- set prefix = route.get('backend_path_prefix', '') -%}
+    {%- if name is string and name is match(slug) -%}
+      {%- set _ = names.list.append(name) -%}
+    {%- else -%}
+      {{- err('route #' ~ loop.index ~ ': name must be a slug') -}}
+    {%- endif -%}
+    {%- if mount is string and mount is match('^/[a-z0-9][a-z0-9-]*/$') -%}
+      {%- set _ = mounts.list.append(mount) -%}
+    {%- else -%}
+      {{- err('route ' ~ name ~ ': mount must match ^/[a-z0-9][a-z0-9-]*/$ (never /)') -}}
+    {%- endif -%}
+    {%- if not (backend_name is string
+                and backend_name is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')) -%}
+      {{- err('route ' ~ name ~ ': backend_name must be a MagicDNS FQDN') -}}
+    {%- endif -%}
+    {%- if backend_ip is string
+           and backend_ip is match('^100\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$') -%}
+      {%- set octets = backend_ip.split('.') | map('int') | list -%}
+      {%- if octets[1] < 64 or octets[1] > 127
+             or octets | max > 255 -%}
+        {{- err('route ' ~ name ~ ': backend_ip must be in 100.64.0.0/10') -}}
+      {%- endif -%}
+    {%- else -%}
+      {{- err('route ' ~ name ~ ': backend_ip must be a 100.64.0.0/10 IPv4 literal') -}}
+    {%- endif -%}
+    {%- if not (backend_port is number
+                and backend_port | string is match('^[0-9]+$')
+                and backend_port >= 1 and backend_port <= 65535) -%}
+      {{- err('route ' ~ name ~ ': backend_port must be an integer 1-65535') -}}
+    {%- endif -%}
+    {%- if scheme != 'http' -%}
+      {{- err('route ' ~ name ~ ': scheme must be http') -}}
+    {%- endif -%}
+    {%- if prefix != '' and not (prefix is string
+            and prefix is match('^/[A-Za-z0-9/_-]*[A-Za-z0-9_-]$')
+            and '//' not in prefix and '..' not in prefix) -%}
+      {{- err('route ' ~ name ~ ': backend_path_prefix must be empty or /path with no trailing slash') -}}
+    {%- endif -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- if names.list | unique | list | length != names.list | length -%}
+  {{- err('route names must be unique') -}}
+{%- endif -%}
+{%- if mounts.list | unique | list | length != mounts.list | length -%}
+  {{- err('route mounts must be unique') -}}
+{%- endif -%}
+{%- for mount in mounts.list -%}
+  {%- for other in mounts.list -%}
+    {%- if mount != other and mount.startswith(other) -%}
+      {{- err('mount ' ~ mount ~ ' is nested under ' ~ other ~ '; mounts must be flat and disjoint') -}}
+    {%- endif -%}
+  {%- endfor -%}
+{%- endfor -%}
+{{- errors.list | to_json -}}

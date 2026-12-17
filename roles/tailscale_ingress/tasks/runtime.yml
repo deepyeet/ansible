@@ -1,0 +1,387 @@
+---
+# tasks/runtime.yml for tailscale_ingress
+#
+# Skipped entirely in check mode. Every docker invocation is scoped
+# to the ingress compose project/service, except read-only inspect
+# of the Transmission snapshot. Never: down, down -v, prune, kill,
+# unscoped compose operations, daemon restart, host firewall changes.
+# Pull is explicit and digest-pinned before `up --pull never`, so a
+# failed pull aborts the deploy with the running container untouched.
+
+- name: Assert Pi architecture is aarch64
+  ansible.builtin.assert:
+    that:
+      - ansible_architecture == 'aarch64'
+    fail_msg: >-
+      Expected aarch64 Pi userland, got {{ ansible_architecture }}.
+      The linux/arm64 image pin cannot run on 32-bit userland; stop
+      and revisit the design instead of changing the platform string.
+
+- name: Stat host TUN device
+  ansible.builtin.stat:
+    path: /dev/net/tun
+  register: tailscale_ingress_tun_device
+
+- name: Assert host TUN device exists
+  ansible.builtin.assert:
+    that:
+      - tailscale_ingress_tun_device.stat.exists
+      - tailscale_ingress_tun_device.stat.ischr | default(false)
+    fail_msg: /dev/net/tun is missing; kernel-mode ingress cannot start.
+
+- name: Read Docker server architecture
+  ansible.builtin.command:
+    argv: [docker, version, --format, "{{ '{{.Server.Arch}}' }}"]
+  register: tailscale_ingress_docker_arch
+  changed_when: false
+
+- name: Assert Docker server is arm64 and compose plugin is present
+  ansible.builtin.assert:
+    that:
+      - tailscale_ingress_docker_arch.stdout | trim == 'arm64'
+    fail_msg: >-
+      Docker server arch is {{ tailscale_ingress_docker_arch.stdout }},
+      expected arm64. This role asserts Docker; it never installs or
+      configures it.
+
+- name: Check Docker Compose plugin is present
+  ansible.builtin.command:
+    argv: [docker, compose, version]
+  changed_when: false
+
+- name: Check free disk space for the image pull
+  ansible.builtin.command:
+    argv: [df, -Pk, "{{ tailscale_ingress_stack_dir }}"]
+  register: tailscale_ingress_df
+  changed_when: false
+
+- name: Assert at least 512 MiB free on the stack filesystem
+  ansible.builtin.assert:
+    that:
+      - (tailscale_ingress_df.stdout_lines[1].split()[3] | int) > 524288
+    fail_msg: Less than 512 MiB free; refusing to pull the ingress image.
+
+- name: Snapshot Transmission container IDs before deploy
+  ansible.builtin.command:
+    argv: [docker, inspect, --format, "{{ '{{.Id}}' }}", "{{ item }}"]
+  loop: "{{ tailscale_ingress_transmission_containers }}"
+  register: tailscale_ingress_transmission_before
+  changed_when: false
+  failed_when: false
+
+- name: Validate rendered ingress Compose configuration
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -p
+      - "{{ tailscale_ingress_project_name }}"
+      - -f
+      - "{{ tailscale_ingress_stack_dir }}/compose.yaml"
+      - config
+      - --quiet
+  changed_when: false
+
+- name: Inspect pinned ingress image before pull
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - --format
+      - "{{ '{{.Id}}' }}"
+      - "{{ tailscale_ingress_image_repository }}:{{ tailscale_ingress_image_version }}@{{ tailscale_ingress_image_digest }}"
+  register: tailscale_ingress_image_before
+  changed_when: false
+  failed_when: false
+
+- name: Pull pinned ingress image by digest
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -p
+      - "{{ tailscale_ingress_project_name }}"
+      - -f
+      - "{{ tailscale_ingress_stack_dir }}/compose.yaml"
+      - pull
+      - "{{ tailscale_ingress_service_name }}"
+  register: tailscale_ingress_pull_result
+  # Digest-pinned content is immutable: if the image is already
+  # present this pull cannot change it, so only a first pull counts
+  # as a change. A failed pull stops the play before any up/recreate.
+  changed_when: tailscale_ingress_image_before.rc != 0
+
+- name: Inspect pulled ingress image
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - --format
+      - "{{ '{{.Id}} {{.Architecture}} {{json .RepoDigests}}' }}"
+      - "{{ tailscale_ingress_image_repository }}:{{ tailscale_ingress_image_version }}@{{ tailscale_ingress_image_digest }}"
+  register: tailscale_ingress_image_after
+  changed_when: false
+
+- name: Assert pulled image is the declared arm64 digest
+  ansible.builtin.assert:
+    that:
+      - tailscale_ingress_image_after.stdout.split(' ')[1] == 'arm64'
+      - >-
+        (tailscale_ingress_image_after.stdout.split(' ')[2] | from_json)
+        | select('match', '.*@' ~ tailscale_ingress_image_digest ~ '$')
+        | list | length > 0
+    fail_msg: >-
+      Pulled image does not match declared digest
+      {{ tailscale_ingress_image_digest }} / linux/arm64:
+      {{ tailscale_ingress_image_after.stdout }}
+    success_msg: >-
+      Ingress image {{ tailscale_ingress_image_repository }}:{{ tailscale_ingress_image_version }}@{{ tailscale_ingress_image_digest }}
+      (id {{ tailscale_ingress_image_after.stdout.split(' ')[0] }}) present.
+
+- name: Decide whether rendered files require container recreation
+  ansible.builtin.set_fact:
+    tailscale_ingress_recreate: >-
+      {{ tailscale_ingress_compose_template.changed
+         or tailscale_ingress_serve_template.changed
+         or tailscale_ingress_secret_file.changed }}
+
+- name: Start ingress container after rendered file changes
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -p
+      - "{{ tailscale_ingress_project_name }}"
+      - -f
+      - "{{ tailscale_ingress_stack_dir }}/compose.yaml"
+      - up
+      - -d
+      - --no-deps
+      - --pull
+      - never
+      - --force-recreate
+      - "{{ tailscale_ingress_service_name }}"
+  register: tailscale_ingress_up_recreate_result
+  when: tailscale_ingress_recreate
+  changed_when: >-
+    tailscale_ingress_up_recreate_result.stderr
+    is search('(?m)(Created|Started|Recreated)')
+
+- name: Ensure ingress container is running
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -p
+      - "{{ tailscale_ingress_project_name }}"
+      - -f
+      - "{{ tailscale_ingress_stack_dir }}/compose.yaml"
+      - up
+      - -d
+      - --no-deps
+      - --pull
+      - never
+      - "{{ tailscale_ingress_service_name }}"
+  register: tailscale_ingress_up_result
+  when: not tailscale_ingress_recreate
+  changed_when: >-
+    tailscale_ingress_up_result.stderr
+    is search('(?m)(Created|Started|Recreated)')
+
+- name: Wait for ingress container to become healthy
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - "{{ '{{.State.Health.Status}}' }}"
+      - "{{ tailscale_ingress_container_name }}"
+  register: tailscale_ingress_health
+  changed_when: false
+  until: tailscale_ingress_health.stdout | trim == 'healthy'
+  retries: "{{ tailscale_ingress_health_retries }}"
+  delay: "{{ tailscale_ingress_health_delay_seconds }}"
+
+- name: Read applied Serve configuration
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ tailscale_ingress_container_name }}"
+      - tailscale
+      - serve
+      - status
+      - --json
+  register: tailscale_ingress_serve_status
+  changed_when: false
+
+- name: Assert applied Serve configuration matches declared routes
+  ansible.builtin.assert:
+    that:
+      - tailscale_ingress_serve_actual.TCP == tailscale_ingress_serve_declared.TCP
+      - >-
+        tailscale_ingress_serve_actual.AllowFunnel | dict2items
+        | map(attribute='value') | list == [false]
+      - tailscale_ingress_serve_actual.Web | length == 1
+      - >-
+        (tailscale_ingress_serve_actual.Web | dict2items
+         | map(attribute='value') | list | first).Handlers
+        == (tailscale_ingress_serve_declared.Web | dict2items
+            | map(attribute='value') | list | first).Handlers
+    fail_msg: >-
+      Applied serve config does not match declared routes.
+      Actual: {{ tailscale_ingress_serve_status.stdout }}
+  vars:
+    tailscale_ingress_serve_actual: >-
+      {{ tailscale_ingress_serve_status.stdout | from_json }}
+    tailscale_ingress_serve_declared: >-
+      {{ lookup('ansible.builtin.template',
+                role_path ~ '/templates/serve.json.j2') | from_json }}
+
+- name: Read ingress node status
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ tailscale_ingress_container_name }}"
+      - tailscale
+      - status
+      - --json
+  register: tailscale_ingress_status
+  changed_when: false
+
+- name: Assert ingress node identity
+  ansible.builtin.assert:
+    that:
+      - tailscale_ingress_status_json.BackendState == 'Running'
+      - tailscale_ingress_status_json.Self.HostName == tailscale_ingress_hostname
+      - tailscale_ingress_status_json.Self.Online
+      - tailscale_ingress_status_json.Self.TailscaleIPs | length >= 1
+      - "'tag:ingress' in (tailscale_ingress_status_json.Self.Tags | default([]))"
+    fail_msg: >-
+      Ingress node identity does not match declared state (hostname
+      {{ tailscale_ingress_hostname }}, tag:ingress). If the node is
+      in NeedsLogin after state loss, follow the re-enrollment
+      runbook in the role README; a restart will not repair it.
+  vars:
+    tailscale_ingress_status_json: >-
+      {{ tailscale_ingress_status.stdout | from_json }}
+
+- name: Read ingress node preferences
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ tailscale_ingress_container_name }}"
+      - tailscale
+      - debug
+      - prefs
+  register: tailscale_ingress_prefs
+  changed_when: false
+
+- name: Assert ingress node preferences match declared state
+  ansible.builtin.assert:
+    that:
+      - tailscale_ingress_prefs_json.get('WantRunning', false)
+      - not tailscale_ingress_prefs_json.get('RouteAll', false)
+      - not tailscale_ingress_prefs_json.get('CorpDNS', false)
+      - not tailscale_ingress_prefs_json.get('ShieldsUp', false)
+      - not tailscale_ingress_prefs_json.get('RunSSH', false)
+      - >-
+        tailscale_ingress_prefs_json.get('Hostname', '')
+        in ['', tailscale_ingress_hostname]
+    fail_msg: >-
+      Node prefs drift from declared state (TS_AUTH_ONCE means compose
+      env changes do not re-apply themselves). Correct deliberately
+      per the role README, then redeploy. Prefs:
+      {{ tailscale_ingress_prefs.stdout }}
+  vars:
+    tailscale_ingress_prefs_json: >-
+      {{ tailscale_ingress_prefs.stdout | from_json }}
+
+- name: Verify ingress certificate by real TLS handshake
+  when:
+    - tailscale_ingress_verify_cert
+    - tailscale_ingress_tailnet_domain | length > 0
+  block:
+    # Root has no handler by design, so Serve answers 404; curl
+    # exiting 0 without -k proves public chain, SAN and expiry.
+    # /readyz alone does not prove any of that.
+    - name: Request ingress root over HTTPS expecting Serve 404
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -sS
+          - -o
+          - /dev/null
+          - -w
+          - "%{http_code}"
+          - "https://{{ tailscale_ingress_hostname }}.{{ tailscale_ingress_tailnet_domain }}/"
+      register: tailscale_ingress_cert_check
+      changed_when: false
+      until: tailscale_ingress_cert_check.stdout | trim == '404'
+      retries: "{{ tailscale_ingress_cert_retries }}"
+      delay: "{{ tailscale_ingress_cert_delay_seconds }}"
+
+    - name: Record ingress certificate verification result
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - s_client
+          - -connect
+          - "{{ tailscale_ingress_hostname }}.{{ tailscale_ingress_tailnet_domain }}:443"
+          - -servername
+          - "{{ tailscale_ingress_hostname }}.{{ tailscale_ingress_tailnet_domain }}"
+          - -verify_return_error
+        stdin: ""
+      register: tailscale_ingress_cert_detail
+      changed_when: false
+      failed_when: false
+
+    - name: Assert certificate verification when openssl is available
+      ansible.builtin.assert:
+        that:
+          - "'Verify return code: 0 (ok)' in tailscale_ingress_cert_detail.stdout"
+        fail_msg: >-
+          openssl verification failed for
+          {{ tailscale_ingress_hostname }}.{{ tailscale_ingress_tailnet_domain }}.
+      when: tailscale_ingress_cert_detail.rc == 0
+
+- name: Snapshot Transmission container IDs after deploy
+  ansible.builtin.command:
+    argv: [docker, inspect, --format, "{{ '{{.Id}}' }}", "{{ item }}"]
+  loop: "{{ tailscale_ingress_transmission_containers }}"
+  register: tailscale_ingress_transmission_after
+  changed_when: false
+  failed_when: false
+
+- name: Assert Transmission containers were not disturbed
+  ansible.builtin.assert:
+    that:
+      - >-
+        (tailscale_ingress_transmission_after.results
+         | selectattr('item', 'equalto', item.item)
+         | map(attribute='stdout') | list | first | default(''))
+        == item.stdout
+    fail_msg: >-
+      Transmission container {{ item.item }} changed ID during the
+      ingress deploy. Investigate before trusting this deploy;
+      ingress commands are project-scoped and should never cause it.
+  loop: "{{ tailscale_ingress_transmission_before.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.rc == 0
+
+- name: Report ingress deployment
+  ansible.builtin.debug:
+    msg: >-
+      Ingress healthy: {{ tailscale_ingress_container_name }}
+      ({{ tailscale_ingress_image_repository }}:{{ tailscale_ingress_image_version }}@{{ tailscale_ingress_image_digest }}),
+      routes {{ tailscale_ingress_routes | map(attribute='mount') | join(', ') }}
+      {{ ('at https://' ~ tailscale_ingress_hostname ~ '.'
+          ~ tailscale_ingress_tailnet_domain)
+         if tailscale_ingress_tailnet_domain | length > 0 else '' }}.
+      Bearer gating is the v1 gate; record actual reachability per
+      the role README before declaring enrollment done.
