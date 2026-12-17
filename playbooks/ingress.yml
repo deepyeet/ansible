@@ -5,9 +5,11 @@
 # Docker, isolated compose project). This is the normal deploy path:
 #   ansible-playbook playbooks/ingress.yml
 #   ansible-playbook playbooks/ingress.yml --check --diff
-# Never deploy ingress via an untagged full site.yml run (that would
-# also run torrenter). Enrollment prerequisites and the spike gate
-# are in roles/tailscale_ingress/README.md; first deploy is not done
+# Prefer this scoped path; note an untagged full site.yml run also
+# includes this play (tags filter only with --tags/--skip-tags), so
+# merging the branch activates ingress on the next such run -- see
+# merge timing in the role README. Enrollment prerequisites and
+# the spike gate are in roles/tailscale_ingress/README.md; first deploy is not done
 # until that gate passes, including the actual Muse connector
 # end-to-end. This playbook never touches the Docker daemon config
 # or the Transmission stack.
