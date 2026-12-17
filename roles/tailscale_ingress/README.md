@@ -97,7 +97,7 @@ tailscale_ingress_tailnet_domain: tail1d4696.ts.net
 tailscale_ingress_routes:
   - name: dikciz                 # slug, unique
     mount: /dikciz/              # ^/[a-z0-9][a-z0-9-]*/$ , never "/"
-    backend_name: pixel-7.tail1d4696.ts.net   # human/validation only
+    backend_name: pixel-7.tail1d4696.ts.net   # suffix cross-checked, never resolved
     backend_ip: 100.76.109.84    # 100.64.0.0/10 literal, verify live
     backend_port: 19002
     scheme: http                 # http only; https+insecure never
@@ -109,13 +109,18 @@ Validation (role asserts + template tests, same
 root mount, **no nested/overlapping mounts** (`/dikciz/` +
 `/dikciz/admin/` is rejected — Serve longest-match would shadow, and
 bearer/ACL reasoning assumes flat disjoint mounts); ports 1–65535;
-backend IP a CGNAT-range IPv4 literal (also the guard keeping
-declared routes off the LAN/Docker gateway); scheme `http`; exact
-`vX.Y.Z` image tag + `sha256:` digest. Backend addressing uses the
-IP literal, not the MagicDNS name: with `TS_ACCEPT_DNS=false` the
+backend IP a CGNAT-range IPv4 literal with no leading-zero octets
+(some parsers read those as octal; also the guard keeping declared
+routes off the LAN/Docker gateway); scheme `http`; exact `vX.Y.Z`
+image tag + `sha256:` digest; compose service/project/container/
+network/volume names well-formed; health endpoint exactly
+`127.0.0.1:<port>` (loopback only). Backend addressing uses the IP
+literal, not the MagicDNS name: with `TS_ACCEPT_DNS=false` the
 container cannot resolve `*.ts.net`, and literals keep DNS out of
-the request path. `backend_name` is recorded for humans and
-deploy-time cross-checking.
+the request path. `backend_name` is cross-checked only for the
+declared tailnet-domain suffix (catches a wrong-tailnet typo); it
+is never resolved, so it does **not** verify name↔IP agreement —
+verify `backend_ip` against the Machines page at enrollment.
 
 The auth key is `tailscale_ingress_auth_key`, referencing
 `vault_tailscale_ingress_auth_key` in
@@ -130,28 +135,56 @@ ansible-playbook site.yml --tags ingress                # equivalent
 python3 -m unittest tests.ingress.test_templates        # template tests
 ```
 
-Never deploy ingress via an untagged full `site.yml` run — that also
-runs `torrenter`. Runtime steps are skipped in check mode; route
-validation and file rendering are not.
+Prefer the scoped playbook. Note the tag semantics honestly: the
+`site.yml` import carries `tags: [ingress]`, but tags only filter
+when `--tags`/`--skip-tags` is given — an **untagged** full
+`site.yml` run *does* include the ingress play (after the monolith
+play, torrenter included). **Merge timing:** merging this branch
+therefore activates ingress on the next untagged `site.yml` run,
+with whatever auth key is in vault at that moment (empty = a
+container stuck in `NeedsLogin`, health wait failing the play).
+Merge only when enrollment (policy, auth key, spike window) is
+ready to proceed, or keep the branch unmerged until then; do not
+merge "to land the code" ahead of the enrollment window. Runtime
+and preflight steps are skipped in check mode; route validation
+and file rendering are not.
 
-Deploy sequence (role-enforced): validate routes/pin → render files
-→ preflights (aarch64, `/dev/net/tun`, Docker server arm64, compose
-plugin, ≥512 MiB free, Transmission container ID snapshot) →
-`docker compose -p ingress config --quiet` → explicit pull of the
-pinned digest only → assert pulled image arch/digest → scoped
+Deploy sequence (role-enforced): validate routes/pin → preflights
+(aarch64, `/dev/net/tun`, Docker server arm64, compose plugin,
+Transmission container ID + StartedAt snapshot, pinned-image
+inspect, ≥512 MiB free only when a pull is actually needed) —
+**before any file is rendered or the auth-key secret written**, so
+a host that cannot run the container fails with no credential on
+disk → render files → `docker compose -p ingress config --quiet` →
+explicit pull of the pinned digest only, skipped when that
+tag@digest is already present → assert image arch/digest → scoped
 `up -d --no-deps --pull never ingress` (force-recreate only when a
 rendered file changed) → wait healthy → assert applied serve config
-equals declared routes, `AllowFunnel` false → assert node identity
-(hostname, `tag:ingress`, online) and prefs (WantRunning,
+matches declared routes (declared TCP entries a subset of applied,
+Web keyed exactly `ingress.<domain>:443`, `AllowFunnel` absent or
+all-false) → assert node identity (hostname, `Self.DNSName` exactly
+`ingress.<domain>.`, `tag:ingress`, online) and prefs (WantRunning,
 accept-routes off, CorpDNS off, shields-up off, SSH off — this
 catches `TS_AUTH_ONCE` drift, where compose env changes silently do
 not re-apply) → cert verified by real TLS handshake (root request
-expects Serve 404; curl without `-k` proves chain/SAN/expiry) →
-assert Transmission container IDs unchanged. A failed pull aborts
-before any stop/recreate; the running container is untouched.
+expects Serve 404; curl without `-k`, with connect/total timeouts,
+proves chain/SAN/expiry) → assert Transmission container IDs and
+StartedAt unchanged. A failed pull aborts before any stop/recreate;
+the running container is untouched.
 
-Idempotent: unchanged files + already-present pinned image +
-already-running container report no change.
+Idempotent: unchanged files + already-present pinned image (pull
+skipped) + already-running container report no change.
+
+**ACL narrowing impact on the cert check:** the deploy-time cert
+curl runs from the Pi host to `ingress:443`. It passes in v1 only
+because the broad allow still covers the Pi node. When narrowing
+lands, either add a grant for the Pi node → `tag:ingress tcp:443`
+(deliberate, recorded — it widens who can reach the bearer
+endpoint to include the Pi) or set
+`tailscale_ingress_verify_cert: false` and verify the cert from
+the connector side instead. Do not discover this as a mysterious
+deploy failure after narrowing; decide it as part of the
+narrowing change.
 
 ## Enrollment runbook (first deploy)
 
@@ -268,8 +301,17 @@ Curl alone passing is explicitly not sufficient.
 6. Caps: all of the above with `NET_ADMIN` only, or the breakage
    evidence is in the NET_RAW log above.
 7. Actual reachability + LAN-auth gate record completed (below).
-8. Transmission container IDs/uptime unchanged from the preflight
-   snapshot throughout (observe only).
+8. Transmission container IDs and StartedAt (all torrenter
+   containers, not just gluetun/transmission) unchanged from the
+   preflight snapshot throughout (observe only).
+9. **Healthcheck tooling:** the compose healthcheck shells out to
+   `wget` inside the pinned image. Confirm `wget` exists in that
+   image and the container actually transitions to `healthy`
+   (`docker inspect` health status), not merely that `/readyz`
+   answers when probed another way. If `wget` is absent the
+   healthcheck can never pass and every deploy stalls at the
+   health wait; replace the probe with a tool the image provably
+   ships and record the evidence here.
 
 ### v1 acceptance: documented actual reachability
 
@@ -366,10 +408,20 @@ guaranteed.
 Separate compose project, directory, bridge network, and named
 volume; no shared networks, no `network_mode: service:*`, no
 cross-project `depends_on`. No daemon changes or handlers (above).
-Every docker command carries `-p ingress` and the ingress compose
-file; `up -d --no-deps --pull never ingress`; never `down`,
-`down -v`, `prune`, `kill`, or unscoped compose operations; pull
-is the pinned ingress digest only. No published ports, so no host
+Every docker *compose* command that acts on the stack carries
+`-p ingress` and the ingress compose file (the sole exception is
+the read-only `docker compose version` plugin check);
+`up -d --no-deps --pull never ingress`; never `down`, `down -v`,
+`prune`, `kill`, or unscoped compose operations; pull is the
+pinned ingress digest only, and skipped when already present.
+The remaining docker commands are not compose at all and carry no
+`-p`/`-f`: read-only `docker version`, `docker image inspect`
+(pinned reference), `docker inspect` (ingress health; torrenter
+ID + StartedAt snapshot), and `docker exec tailscale-ingress
+tailscale serve status/status/debug prefs` status reads. None of
+them mutates anything outside the ingress container, and none
+targets a torrenter container except the read-only snapshot
+inspect. No published ports, so no host
 port conflicts. Resource limits bound CPU/memory/pids. The only
 shared fate is the Docker daemon and host itself; kernel-mode TUN
 and netfilter changes are confined to the ingress netns — host

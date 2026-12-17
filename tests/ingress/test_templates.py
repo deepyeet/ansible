@@ -55,6 +55,7 @@ def base_variables(**overrides):
         "tailscale_ingress_image_version": IMAGE_VERSION,
         "tailscale_ingress_image_digest": IMAGE_DIGEST,
         "tailscale_ingress_hostname": "ingress",
+        "tailscale_ingress_tailnet_domain": "tail1d4696.ts.net",
         "tailscale_ingress_project_name": "ingress",
         "tailscale_ingress_service_name": "ingress",
         "tailscale_ingress_container_name": "tailscale-ingress",
@@ -201,6 +202,11 @@ class TemplateTests(unittest.TestCase):
             "below CGNAT": route(backend_ip="100.63.0.1"),
             "above CGNAT": route(backend_ip="100.128.0.1"),
             "bad octet": route(backend_ip="100.76.109.999"),
+            "leading-zero octet": route(backend_ip="100.076.109.84"),
+            "leading-zero last octet": route(backend_ip="100.76.109.084"),
+            "backend_name wrong tailnet": route(
+                backend_name="pixel-7.other-tailnet.ts.net"
+            ),
             "hostname backend": route(backend_ip="pixel-7.tail1d4696.ts.net"),
             "port zero": route(backend_port=0),
             "port too large": route(backend_port=65536),
@@ -227,6 +233,29 @@ class TemplateTests(unittest.TestCase):
                 "tailscale_ingress_auth_key": "tskey-auth-abc def"
             },
             "auth key wrong shape": {"tailscale_ingress_auth_key": "hunter2"},
+            "bad service name": {"tailscale_ingress_service_name": "Ingress_1!"},
+            "empty service name": {"tailscale_ingress_service_name": ""},
+            "health endpoint all interfaces": {
+                "tailscale_ingress_local_addr_port": "0.0.0.0:9002"
+            },
+            "health endpoint bracket wildcard": {
+                "tailscale_ingress_local_addr_port": "[::]:9002"
+            },
+            "health endpoint LAN": {
+                "tailscale_ingress_local_addr_port": "192.168.1.10:9002"
+            },
+            "health endpoint port zero": {
+                "tailscale_ingress_local_addr_port": "127.0.0.1:0"
+            },
+            "health endpoint port too large": {
+                "tailscale_ingress_local_addr_port": "127.0.0.1:65536"
+            },
+            "health endpoint leading-zero port": {
+                "tailscale_ingress_local_addr_port": "127.0.0.1:09002"
+            },
+            "health endpoint no port": {
+                "tailscale_ingress_local_addr_port": "127.0.0.1"
+            },
         }
         for label, overrides in cases.items():
             with self.subTest(label=label):
@@ -296,6 +325,66 @@ class TemplateTests(unittest.TestCase):
                 # Pull targets only the ingress service, never the stack.
                 self.assertIn("{{ tailscale_ingress_service_name }}", argv[-1])
 
+    def test_transmission_snapshot_covers_full_torrenter_stack(self):
+        defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+        torrenter_template = (
+            ROOT / "roles/torrenter/templates/compose.yaml.j2"
+        ).read_text()
+        container_names = re.findall(
+            r"^\s+container_name:\s+(\S+)\s*$",
+            torrenter_template,
+            flags=re.MULTILINE,
+        )
+        self.assertTrue(container_names)
+        self.assertEqual(
+            defaults["tailscale_ingress_transmission_containers"],
+            container_names,
+        )
+        # Snapshot compares ID + StartedAt (restart detection), in
+        # both the preflight (before) and runtime (after) tasks.
+        for filename in ("preflight.yml", "runtime.yml"):
+            text = (ROLE / "tasks" / filename).read_text()
+            self.assertIn("{{.Id}} {{.State.StartedAt}}", text, filename)
+
+    def test_preflight_precedes_files_and_pull_is_skippable(self):
+        main = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+        includes = [
+            task["ansible.builtin.include_tasks"]
+            for task in main
+            if "ansible.builtin.include_tasks" in task
+        ]
+        # Preflights (and the Transmission/image snapshots) run
+        # before files.yml renders anything or writes the secret.
+        self.assertEqual(
+            includes,
+            ["validate.yml", "preflight.yml", "files.yml", "runtime.yml"],
+        )
+        runtime = yaml.safe_load((ROLE / "tasks/runtime.yml").read_text())
+        pull = next(
+            task
+            for task in runtime
+            if "pull" in (task.get("ansible.builtin.command") or {}).get(
+                "argv", []
+            )
+        )
+        self.assertIn("tailscale_ingress_image_before.rc != 0", pull["when"])
+        # Cert curl is time-bounded; no vacuous openssl cross-check
+        # (comment mentions aside, no task invokes it).
+        runtime_text = (ROLE / "tasks/runtime.yml").read_text()
+        self.assertIn("--connect-timeout", runtime_text)
+        self.assertIn("--max-time", runtime_text)
+
+        def argv_tokens(tasks):
+            for task in tasks or []:
+                if not isinstance(task, dict):
+                    continue
+                command = task.get("ansible.builtin.command") or {}
+                yield from (str(item) for item in command.get("argv") or [])
+                for key in ("block", "rescue", "always"):
+                    yield from argv_tokens(task.get(key))
+
+        self.assertNotIn("openssl", list(argv_tokens(runtime)))
+
     def test_playbook_and_site_import(self):
         playbook = yaml.safe_load((ROOT / "playbooks/ingress.yml").read_text())
         self.assertEqual(playbook[0]["hosts"], "monolith")
@@ -312,8 +401,11 @@ class TemplateTests(unittest.TestCase):
         ]
         self.assertEqual(len(imports), 1)
         self.assertEqual(imports[0]["tags"], ["ingress"])
-        # Ingress is not a role in the monolith play: an untagged
-        # site.yml run must not deploy it alongside torrenter.
+        # Ingress is not a role in the monolith play; it enters
+        # site.yml only via the tagged import above. That does NOT
+        # exclude it from an untagged full site.yml run (tags filter
+        # only with --tags/--skip-tags) -- merge timing in the role
+        # README covers the consequence.
         monolith_roles = [
             role.get("role") if isinstance(role, dict) else role
             for entry in site

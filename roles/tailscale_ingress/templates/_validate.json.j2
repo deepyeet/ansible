@@ -7,8 +7,11 @@
 
   Rules (design section 9): unique slug names; unique well-formed
   mounts, never "/", no nested/overlapping mounts; backend IP a
-  100.64.0.0/10 (CGNAT) IPv4 literal -- this also keeps declared
-  routes off the LAN/Docker gateway; port 1-65535; scheme http only.
+  100.64.0.0/10 (CGNAT) IPv4 literal with no leading-zero octets
+  (some parsers read those as octal) -- this also keeps declared
+  routes off the LAN/Docker gateway; port 1-65535; scheme http
+  only; backend_name under the declared tailnet domain when one
+  is set; health endpoint loopback-only.
 -#}
 {%- set errors = namespace(list=[]) -%}
 {%- macro err(message) -%}
@@ -29,6 +32,7 @@
 {%- endif -%}
 {%- for var_name, value in [
       ('tailscale_ingress_project_name', tailscale_ingress_project_name),
+      ('tailscale_ingress_service_name', tailscale_ingress_service_name),
       ('tailscale_ingress_container_name', tailscale_ingress_container_name),
       ('tailscale_ingress_network_name', tailscale_ingress_network_name),
       ('tailscale_ingress_state_volume_name', tailscale_ingress_state_volume_name)] -%}
@@ -41,6 +45,20 @@
 {%- elif tailscale_ingress_auth_key != ''
         and tailscale_ingress_auth_key is not match('^tskey-[A-Za-z0-9_-]+$') -%}
   {{- err('tailscale_ingress_auth_key must be empty or a tskey- auth key with no whitespace') -}}
+{%- endif -%}
+{#- Health endpoint must stay loopback-only: the image default
+    [::]:9002 is unauthenticated on all interfaces. Exactly
+    127.0.0.1:<port> -- the compose healthcheck wget URL is built
+    from this value, so bracketed IPv6/hostnames would break it. -#}
+{%- if tailscale_ingress_local_addr_port is string
+       and tailscale_ingress_local_addr_port is match('^127\\.0\\.0\\.1:[0-9]+$') -%}
+  {%- set health_port = tailscale_ingress_local_addr_port.split(':')[1] -%}
+  {%- if health_port | int < 1 or health_port | int > 65535
+         or (health_port | length > 1 and health_port[0] == '0') -%}
+    {{- err('tailscale_ingress_local_addr_port port must be 1-65535 with no leading zero') -}}
+  {%- endif -%}
+{%- else -%}
+  {{- err('tailscale_ingress_local_addr_port must be 127.0.0.1:<port> (loopback only)') -}}
 {%- endif -%}
 {%- set routes = tailscale_ingress_routes -%}
 {%- if routes is not sequence or routes is string or routes is mapping -%}
@@ -82,14 +100,28 @@
     {%- if not (backend_name is string
                 and backend_name is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')) -%}
       {{- err('route ' ~ name ~ ': backend_name must be a MagicDNS FQDN') -}}
+    {%- elif tailscale_ingress_tailnet_domain is string
+            and tailscale_ingress_tailnet_domain != ''
+            and not backend_name.endswith('.' ~ tailscale_ingress_tailnet_domain) -%}
+      {#- Suffix cross-check only: backend_name is never resolved
+          (TS_ACCEPT_DNS=false), so this catches a wrong-tailnet
+          typo, not a name/IP mismatch. Verify the IP against the
+          Machines page at enrollment (README). -#}
+      {{- err('route ' ~ name ~ ': backend_name must end with .' ~ tailscale_ingress_tailnet_domain) -}}
     {%- endif -%}
     {%- if backend_ip is string
            and backend_ip is match('^100\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$') -%}
-      {%- set octets = backend_ip.split('.') | map('int') | list -%}
+      {%- set octet_strs = backend_ip.split('.') -%}
+      {%- set octets = octet_strs | map('int') | list -%}
       {%- if octets[1] < 64 or octets[1] > 127
              or octets | max > 255 -%}
         {{- err('route ' ~ name ~ ': backend_ip must be in 100.64.0.0/10') -}}
       {%- endif -%}
+      {%- for octet_str in octet_strs -%}
+        {%- if octet_str | length > 1 and octet_str[0] == '0' -%}
+          {{- err('route ' ~ name ~ ': backend_ip must not have leading-zero octets') -}}
+        {%- endif -%}
+      {%- endfor -%}
     {%- else -%}
       {{- err('route ' ~ name ~ ': backend_ip must be a 100.64.0.0/10 IPv4 literal') -}}
     {%- endif -%}

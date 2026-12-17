@@ -24,9 +24,15 @@ tailscale_ingress_image_arm64_manifest_digest: >-
 # Node identity. TS_HOSTNAME=ingress gives MagicDNS
 # ingress.<tailnet_domain> provided the name is free in the tailnet.
 tailscale_ingress_hostname: ingress
-# Tailnet MagicDNS suffix, used only for the post-deploy cert check.
-# Set in group_vars/monolith/vars.yml; empty disables that check.
+# Tailnet MagicDNS suffix: post-deploy cert check, node DNSName
+# assert, serve Web key assert, and the backend_name suffix
+# cross-check in validation. Set in group_vars/monolith/vars.yml;
+# empty disables the FQDN-shaped checks.
 tailscale_ingress_tailnet_domain: ""
+# Cert check curls ingress:443 from the Pi host. After the ACL
+# narrowing follow-up lands, that needs a Pi-node -> tag:ingress
+# tcp:443 grant; without one, set this false and verify the cert
+# from the connector side instead (README, ACL narrowing).
 tailscale_ingress_verify_cert: true
 
 # Isolated compose project: separate directory, network and volume from
@@ -61,7 +67,8 @@ tailscale_ingress_pids_limit: 128
 tailscale_ingress_stop_grace_period: 30s
 # Health endpoint (/readyz, /healthz) binds loopback inside the
 # container only; the image default [::]:9002 is unauthenticated on
-# all interfaces and must not be used.
+# all interfaces and must not be used. Validation enforces exactly
+# 127.0.0.1:<port>.
 tailscale_ingress_local_addr_port: 127.0.0.1:9002
 
 # Post-deploy waits (seconds are retries x delay in tasks/runtime.yml).
@@ -70,10 +77,19 @@ tailscale_ingress_health_delay_seconds: 5
 tailscale_ingress_cert_retries: 24
 tailscale_ingress_cert_delay_seconds: 5
 
-# Read-only Transmission safety snapshot: container IDs of these
-# torrenter containers are recorded before deploy and asserted
-# unchanged after. Empty list disables the snapshot. The role never
-# runs any mutating command against these containers.
+# Read-only Transmission safety snapshot: container ID +
+# StartedAt of every torrenter container (full container_name set
+# from roles/torrenter/templates/compose.yaml.j2, incl. the
+# profile-gated torrenter-backup; absent containers are skipped)
+# are recorded in preflight, before any file rendering, and
+# asserted unchanged after deploy -- StartedAt catches a restart
+# that keeps the same ID. Template tests pin this list to the
+# torrenter template. Empty list disables the snapshot. The role
+# never runs any mutating command against these containers.
 tailscale_ingress_transmission_containers:
   - gluetun
   - transmission
+  - mam-updater
+  - ptp-archiver
+  - transmission-healthcheck
+  - torrenter-backup
