@@ -42,11 +42,3 @@
   ansible.builtin.import_playbook: playbooks/album-sorter.yml
   tags: [album_sorter]
 
-# Tailscale ingress container; scoped deploy is playbooks/ingress.yml
-# (or site.yml --tags ingress). Tags do not exclude this import from
-# an untagged full site.yml run -- merging activates ingress there;
-# see merge timing in roles/tailscale_ingress/README.md.
-- name: Manage Tailscale ingress container
-  ansible.builtin.import_playbook: playbooks/ingress.yml
-  tags: [ingress]
-
