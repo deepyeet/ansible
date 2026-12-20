@@ -1,0 +1,79 @@
+---
+# defaults/main.yml for slot_sniper_coord
+#
+# Coordinator deployment for slot-sniper-go, in the Pi's root Docker
+# stack (owner decision 2026-12-20, superseding the dedicated-Unix-
+# user plan). Design: slot-sniper-go/docs/DEPLOY_DOCKER_ANSIBLE.md.
+#
+# Guard: everything is off until the owner flips
+# slot_sniper_coord_enabled at enrollment time. With it false the
+# role is a no-op (one debug line), so merging this role changes
+# nothing on the Pi.
+slot_sniper_coord_enabled: false
+
+# Image tag pin. Set to the slot-sniper-go git short hash being
+# deployed; rollback is setting this back to the previous hash
+# (old images stay on the Pi until pruned by hand). Never "latest":
+# the role asserts against it.
+slot_sniper_coord_image_tag: "0.0.0-prep"
+
+# Owner-placed source checkout on the Pi; the image builds from
+# here (native arm64, same pattern as the torrenter helper images).
+# The agent's ~/workspace copy on the Pi is deliberately NOT the
+# build source: what runs as coordinator must be what the owner
+# placed on the yiyang side.
+slot_sniper_coord_source_dir: "/home/{{ ansible_user }}/src/slot-sniper-go"
+
+# Stack + state live root-owned under /srv (deviation from
+# torrenter's ~/ansible_docker pattern, deliberate): nothing
+# coordinator-shaped sits under any home directory, the parent is
+# root:root 0700, and the muse user additionally has no Docker
+# socket, no docker group, and no passwordless sudo. That stack of
+# boundaries is the isolation.
+slot_sniper_coord_stack_dir: "/srv/slot-sniper"
+
+# Seccomp: Docker's default profile allows adjtimex only with
+# CAP_SYS_TIME, but the coordinator's clock-sync checker calls
+# adjtimex(modes=0) read-only and fails closed (no lease claims)
+# on EPERM. Granting CAP_SYS_TIME would let the container step the
+# host clock — never. Instead the role derives a profile from
+# Docker's default + adjtimex allow (files/seccomp/make_profile.py).
+# The owner places the base default profile matching the Pi's
+# engine version at this path once; the role regenerates
+# seccomp.json from it on every apply.
+slot_sniper_coord_seccomp_base: "{{ slot_sniper_coord_stack_dir }}/seccomp-default.json"
+
+# Container UID/GID (numeric, no host user). State dirs are owned
+# by this UID with mode 0700, matching doctor's data_dir/tsnet
+# checks.
+slot_sniper_coord_uid: 10001
+slot_sniper_coord_gid: 10001
+
+# Resource limits. The Pi has ~3.8 GB RAM shared with the torrenter
+# stack; the coordinator is a small Go/SQLite/tsnet process.
+slot_sniper_coord_mem_limit: "384m"
+slot_sniper_coord_cpus: "1.0"
+slot_sniper_coord_pids_limit: 128
+
+# First-enrollment switch. When true, the compose template adds
+# --enroll and an env_file the OWNER places by hand at
+# {{ slot_sniper_coord_stack_dir }}/enroll.env (mode 0600, one line:
+# TS_AUTHKEY=<one-time key>). After the node enrolls healthy, flip
+# this back to false and delete/blank enroll.env, then re-apply:
+# the container recreates without the key. The binary refuses to
+# start with TS_AUTHKEY set but --enroll absent, so a forgotten key
+# fails closed (crash loop) instead of riding in the environment.
+slot_sniper_coord_enroll: false
+
+# Pre-start doctor gate: run `doctor` one-off against the real
+# config/policy/state before (re)starting the coordinator; a FAIL
+# (exit 1) aborts the deploy. Warnings are expected and allowed
+# (prep provenance, in-container UID-collision note).
+slot_sniper_coord_doctor_gate: true
+
+# Daily `coord backup` cron (runs as the owner, execs into the
+# container, writes into the state volume's backups/ dir).
+slot_sniper_coord_backup_enabled: true
+slot_sniper_coord_backup_hour: "3"
+slot_sniper_coord_backup_minute: "17"
+slot_sniper_coord_backup_retain_days: 14
