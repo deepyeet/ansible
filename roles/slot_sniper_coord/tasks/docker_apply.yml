@@ -1,0 +1,107 @@
+---
+# Build, doctor-gate, and (re)start only the coordinator service.
+# Every compose invocation names the coord service explicitly and
+# uses this stack's own compose file, so torrenter containers are
+# never in scope. --pull never: the image is built on the Pi, there
+# is no registry.
+
+- name: Validate rendered Docker Compose configuration
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -f
+      - "{{ slot_sniper_coord_stack_dir }}/compose.yaml"
+      - config
+      - --quiet
+  changed_when: false
+
+- name: Build coordinator image from owner-placed source
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -f
+      - "{{ slot_sniper_coord_stack_dir }}/compose.yaml"
+      - build
+      - coord
+  changed_when: false
+
+- name: Run doctor one-off as the pre-start gate
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -f
+      - "{{ slot_sniper_coord_stack_dir }}/compose.yaml"
+      - run
+      - --rm
+      - --no-deps
+      - --pull
+      - never
+      - coord
+      - doctor
+      - --coord-config
+      - /etc/slot-sniper/coord.toml
+      - --policy
+      - /etc/slot-sniper/policy.toml
+  changed_when: false
+  register: slot_sniper_doctor
+  when: slot_sniper_coord_doctor_gate
+
+- name: Show doctor report
+  ansible.builtin.debug:
+    var: slot_sniper_doctor.stdout_lines
+  when: slot_sniper_coord_doctor_gate
+
+- name: Start or recreate coordinator
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -f
+      - "{{ slot_sniper_coord_stack_dir }}/compose.yaml"
+      - up
+      - -d
+      - --no-deps
+      - --pull
+      - never
+      - coord
+  changed_when: false
+
+- name: Wait for coordinator healthcheck to pass
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - "{{ '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' }}"
+      - slot-sniper-coord
+  register: slot_sniper_health
+  changed_when: false
+  until: slot_sniper_health.stdout == 'healthy'
+  retries: 24
+  delay: 15
+
+- name: Post-deploy doctor verification inside the running container
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -f
+      - "{{ slot_sniper_coord_stack_dir }}/compose.yaml"
+      - exec
+      - -T
+      - coord
+      - /usr/local/bin/slot-sniper
+      - doctor
+      - --coord-config
+      - /etc/slot-sniper/coord.toml
+      - --policy
+      - /etc/slot-sniper/policy.toml
+  changed_when: false
+  register: slot_sniper_doctor_post
+
+- name: Show post-deploy doctor report
+  ansible.builtin.debug:
+    var: slot_sniper_doctor_post.stdout_lines

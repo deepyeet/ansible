@@ -1,0 +1,14 @@
+galaxy_info:
+  author: local
+  description: >-
+    slot-sniper coordinator container in the root Docker stack
+    (guarded off by default; enrollment is an owner action)
+  license: MIT
+  min_ansible_version: "2.14"
+
+# Deliberately no geerlingguy.docker dependency (unlike torrenter):
+# that role's handler restarts the Docker daemon when its config
+# changes, which would disturb the running torrenter stack. This
+# role asserts Docker + compose already exist and fails loudly if
+# not; installing Docker remains torrenter's job.
+dependencies: []
