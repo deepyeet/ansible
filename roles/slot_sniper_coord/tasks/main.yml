@@ -23,6 +23,16 @@
           Set slot_sniper_coord_image_tag to the slot-sniper-go git
           short hash being deployed (rollback = previous hash).
 
+    - name: Refuse prep loopback combined with enrollment
+      ansible.builtin.assert:
+        that:
+          - not (slot_sniper_coord_prep_loopback and slot_sniper_coord_enroll)
+        fail_msg: >-
+          slot_sniper_coord_prep_loopback and
+          slot_sniper_coord_enroll are mutually exclusive: prep mode
+          is loopback-only with no tsnet mount and no auth key;
+          enrollment is the owner action that replaces it.
+
     - name: Check Docker with compose plugin is available
       ansible.builtin.command:
         argv: [docker, compose, version]

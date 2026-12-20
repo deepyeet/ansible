@@ -33,8 +33,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # modernc sqlite, tsnet userspace networking — no TUN, no caps).
 # What the runtime image adds over scratch is the CA bundle (TLS to
 # the Tailscale control plane / webhook) and tzdata. No shell, no
-# package manager. Pin by digest at enrollment time.
-FROM gcr.io/distroless/static-debian12:nonroot
+# package manager. Pinned by index digest 2026-12-20 (prep
+# deploy; resolved via docker buildx imagetools inspect).
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=build /out/slot-sniper /usr/local/bin/slot-sniper
 # Numeric non-root UID; no /etc/passwd entry needed. The state bind
 # mount must be owned by this UID (ansible role enforces 0700).
