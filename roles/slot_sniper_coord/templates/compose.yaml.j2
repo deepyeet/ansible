@@ -5,6 +5,14 @@
 # as its own tsnet node (userspace networking, plain Listen on the
 # tailnet); the bridge network exists for outbound control-plane /
 # DERP / webhook traffic only.
+{% if slot_sniper_coord_prep_loopback %}
+# PREP MODE (slot_sniper_coord_prep_loopback): --unsafe-loopback-test
+# on container-internal 127.0.0.1 only, network_mode: none (no
+# egress at all), and NO tsnet volume mount — the loopback guard
+# refuses to start if the in-container tsnet_state_dir exists or
+# TS_AUTHKEY is set, so the host tsnet/ dir stays unmounted until
+# enrollment replaces prep mode. Nothing enrolls, nothing dials.
+{% endif %}
 name: slot-sniper
 
 services:
@@ -23,6 +31,9 @@ services:
 {% if slot_sniper_coord_enroll %}
       - --enroll
 {% endif %}
+{% if slot_sniper_coord_prep_loopback %}
+      - --unsafe-loopback-test
+{% endif %}
 {% if slot_sniper_coord_enroll %}
     # Owner-placed one-time enrollment key; see defaults/main.yml.
     # Removed (and enroll flipped off) immediately after enrollment.
@@ -31,6 +42,11 @@ services:
 {% endif %}
     environment:
       - TZ={{ timezone | default('America/Los_Angeles') }}
+{% if slot_sniper_coord_prep_loopback %}
+    # Prep: no network namespace connectivity at all; the loopback
+    # listener is container-internal 127.0.0.1 only.
+    network_mode: none
+{% endif %}
     volumes:
       # Config is owner-placed (principals, webhook URL) and mounted
       # read-only; the role creates the directory but never writes
@@ -42,7 +58,9 @@ services:
       # never tmpfs/NFS). tsnet_state_dir is its own 0700 mount:
       # node private key, never in the image, never backed up.
       - ./state:/var/lib/slot-sniper
+{% if not slot_sniper_coord_prep_loopback %}
       - ./tsnet:/var/lib/slot-sniper/tsnet
+{% endif %}
       - ./backups:/var/lib/slot-sniper/backups
     read_only: true
     tmpfs:
@@ -88,3 +106,6 @@ services:
       timeout: 30s
       retries: 3
       start_period: 60s
+      # Probe quickly during start_period so a good start reports
+      # healthy in seconds, not at the first 5m interval tick.
+      start_interval: 10s

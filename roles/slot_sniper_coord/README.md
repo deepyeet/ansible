@@ -4,18 +4,27 @@ Runs the slot-sniper coordinator as one container in the Pi's root
 Docker stack (owner decision 2026-12-20). Full design:
 `slot-sniper-go/docs/DEPLOY_DOCKER_ANSIBLE.md`. `files/Dockerfile` mirrors `slot-sniper-go/Dockerfile` (canonical there); keep identical.
 
-**Prepared, not live.** The guard `slot_sniper_coord_enabled`
-defaults `false`, the playbook `playbooks/slot-sniper-coord.yml` is
-not imported by `site.yml`, and nothing here enrolls a tailnet node,
-creates auth keys, or touches ACLs/tags. Applying with the guard off
-is a no-op.
+**Prep-deployed 2026-12-20, not enrolled.** The guard
+`slot_sniper_coord_enabled` defaults `false` and the playbook
+`playbooks/slot-sniper-coord.yml` is not imported by `site.yml`.
+On 2026-12-20 the owner authorized a prep-mode deploy on the Pi:
+`enabled=true`, `enroll=false`, `slot_sniper_coord_prep_loopback=true`,
+image tag = slot-sniper-go git short hash. Prep mode runs the live
+image with `--unsafe-loopback-test` (container-internal 127.0.0.1
+only, synthetic placeholder principals, `network_mode: none`, no
+tsnet volume mount, no auth key) — it proves image, hardening,
+state, doctor, backup, and isolation while enrolling nothing and
+dialing nothing. Enrollment (steps below) replaces prep mode:
+real config principals, `prep_loopback=false`, `enroll=true` once.
+Nothing here creates auth keys or touches ACLs/tags. Applying with
+the guard off is a no-op.
 
 ## Owner steps at enrollment time
 
 1. Merge the PR (owner merges; the agent's GitHub App cannot open
    PRs on this repo).
-2. Tailnet policy: define `tag:ss-coord` / `tag:ss-exec` /
-   `tag:ss-agent-ctl` owners and the grants (paper-only until now).
+2. Tailnet policy: define `tag:r-ss-coord` / `tag:p-ss-exec` /
+   `tag:p-ss-agent-ctl` owners and the grants (paper-only until now).
 3. Place source on the Pi at `~/src/slot-sniper-go` (or set
    `slot_sniper_coord_source_dir`), at the exact commit being
    deployed.
@@ -34,7 +43,7 @@ is a no-op.
    clock-sync check gets EPERM and no lease claim ever succeeds.
    Never grant `CAP_SYS_TIME` instead.
 7. Place `/srv/slot-sniper/enroll.env` (mode `0600`,
-   one line `TS_AUTHKEY=<one-time, pre-approved, tag:ss-coord key>`).
+   one line `TS_AUTHKEY=<one-time, pre-approved, tag:r-ss-coord key>`).
    Never in git, never in vault.
 8. Apply: `ansible-playbook playbooks/slot-sniper-coord.yml`.
    The role builds the image on the Pi, runs `doctor` as a
@@ -65,7 +74,7 @@ accounts = ["*"]
 [[principals]]
 id = "agent-1"
 class = "agent_ctl"
-required_tag = "tag:ss-agent-ctl"
+required_tag = "tag:p-ss-agent-ctl"
 node_id = "<agent ctl node StableID, after it enrolls>"
 accounts = ["<bounded account>"]
 ```
