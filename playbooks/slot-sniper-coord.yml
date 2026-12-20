@@ -1,0 +1,12 @@
+---
+# slot-sniper coordinator (root Docker stack on the Pi).
+# Prepared 2026-12-20; NOT wired into site.yml and the role guard
+# defaults off, so running this playbook changes nothing until the
+# owner sets slot_sniper_coord_enabled + image tag and places
+# source/config (and, for first enrollment, enroll.env) by hand.
+# Runbook: roles/slot_sniper_coord/README.md.
+- name: Manage the slot-sniper coordinator container
+  hosts: monolith
+  roles:
+    - role: slot_sniper_coord
+      tags: [slot_sniper_coord]

@@ -1,0 +1,173 @@
+---
+# slot_sniper_coord: coordinator container in the root Docker stack.
+# Guarded off by default; see defaults/main.yml and
+# slot-sniper-go/docs/DEPLOY_DOCKER_ANSIBLE.md.
+
+- name: slot-sniper coordinator is disabled (guard variable off)
+  ansible.builtin.debug:
+    msg: >-
+      slot_sniper_coord_enabled is false; doing nothing. Enrollment
+      is an owner action: see roles/slot_sniper_coord/README.md.
+  when: not slot_sniper_coord_enabled
+
+- name: Deploy slot-sniper coordinator
+  when: slot_sniper_coord_enabled
+  block:
+    - name: Refuse an unpinned image tag
+      ansible.builtin.assert:
+        that:
+          - slot_sniper_coord_image_tag | length > 0
+          - slot_sniper_coord_image_tag != 'latest'
+          - slot_sniper_coord_image_tag != '0.0.0-prep'
+        fail_msg: >-
+          Set slot_sniper_coord_image_tag to the slot-sniper-go git
+          short hash being deployed (rollback = previous hash).
+
+    - name: Check Docker with compose plugin is available
+      ansible.builtin.command:
+        argv: [docker, compose, version]
+      changed_when: false
+      check_mode: false
+
+    - name: Check owner-placed source checkout exists
+      ansible.builtin.stat:
+        path: "{{ slot_sniper_coord_source_dir }}/Dockerfile"
+      register: slot_sniper_source_dockerfile
+
+    - name: Refuse to build without owner-placed source
+      ansible.builtin.assert:
+        that:
+          - slot_sniper_source_dockerfile.stat.exists
+        fail_msg: >-
+          No Dockerfile at {{ slot_sniper_coord_source_dir }}. Place
+          the slot-sniper-go source there (owner side) before
+          enabling; the role never builds from the agent's copy.
+
+    - name: Ensure stack directory exists (root-owned, nothing under any home)
+      ansible.builtin.file:
+        path: "{{ slot_sniper_coord_stack_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Ensure config directory exists (owner-placed files, container reads)
+      ansible.builtin.file:
+        path: "{{ slot_sniper_coord_stack_dir }}/config"
+        state: directory
+        owner: root
+        group: "{{ slot_sniper_coord_gid }}"
+        mode: '0750'
+
+    # data_dir, tsnet_state_dir, and backups are separate mounts.
+    # Doctor requires data_dir and tsnet_state_dir at 0700; the
+    # tsnet dir holds the node private key and is never backed up.
+    - name: Ensure state, tsnet, and backup directories exist
+      ansible.builtin.file:
+        path: "{{ slot_sniper_coord_stack_dir }}/{{ item }}"
+        state: directory
+        owner: "{{ slot_sniper_coord_uid }}"
+        group: "{{ slot_sniper_coord_gid }}"
+        mode: '0700'
+      loop:
+        - state
+        - tsnet
+        - backups
+
+    - name: Check base Docker seccomp profile is placed
+      ansible.builtin.stat:
+        path: "{{ slot_sniper_coord_seccomp_base }}"
+      register: slot_sniper_seccomp_base
+
+    - name: Refuse to start without the base seccomp profile
+      ansible.builtin.assert:
+        that:
+          - slot_sniper_seccomp_base.stat.exists
+        fail_msg: >-
+          {{ slot_sniper_coord_seccomp_base }} is missing. Place
+          Docker's default seccomp profile matching the Pi's engine
+          version there (moby/profiles seccomp/default.json at the
+          matching tag). Without the derived adjtimex allow, the
+          coordinator's clock-sync check gets EPERM and every lease
+          claim fails closed; CAP_SYS_TIME is not an acceptable
+          substitute.
+
+    - name: Derive seccomp profile (default + adjtimex allow)
+      ansible.builtin.script:
+        cmd: >-
+          seccomp/make_profile.py
+          {{ slot_sniper_coord_seccomp_base }}
+          {{ slot_sniper_coord_stack_dir }}/seccomp.json
+        executable: python3
+      changed_when: false
+
+    - name: Check owner-placed config and policy exist
+      ansible.builtin.stat:
+        path: "{{ slot_sniper_coord_stack_dir }}/config/{{ item }}"
+      loop:
+        - coord.toml
+        - policy.toml
+      register: slot_sniper_config_files
+
+    - name: Refuse to start without owner-placed config and policy
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+        fail_msg: >-
+          {{ slot_sniper_coord_stack_dir }}/config/{{ item.item }} is
+          missing. The role never templates principals or policy;
+          place both files by hand (see README.md for the shape).
+      loop: "{{ slot_sniper_config_files.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Check one-time enrollment env file when enrolling
+      ansible.builtin.stat:
+        path: "{{ slot_sniper_coord_stack_dir }}/enroll.env"
+      register: slot_sniper_enroll_env
+      when: slot_sniper_coord_enroll
+
+    - name: Refuse enrollment without the owner-placed key file
+      ansible.builtin.assert:
+        that:
+          - slot_sniper_enroll_env.stat.exists
+          - slot_sniper_enroll_env.stat.mode == '0600'
+        fail_msg: >-
+          slot_sniper_coord_enroll is true but
+          {{ slot_sniper_coord_stack_dir }}/enroll.env is missing or
+          not mode 0600. Place the one-time TS_AUTHKEY there by hand;
+          it never goes through git or vault.
+      when: slot_sniper_coord_enroll
+
+    - name: Template compose.yaml from j2
+      ansible.builtin.template:
+        src: compose.yaml.j2
+        dest: "{{ slot_sniper_coord_stack_dir }}/compose.yaml"
+        owner: root
+        group: root
+        mode: '0644'
+      register: slot_sniper_compose_template
+
+    - name: Validate and apply coordinator stack outside check mode
+      ansible.builtin.include_tasks: docker_apply.yml
+      when: not ansible_check_mode
+
+    - name: Schedule daily coordinator DB backup
+      ansible.builtin.cron:
+        name: "slot-sniper coord backup"
+        job: >-
+          docker compose -f {{ slot_sniper_coord_stack_dir }}/compose.yaml
+          exec -T coord /usr/local/bin/slot-sniper coord backup
+          --config /etc/slot-sniper/coord.toml
+          --out /var/lib/slot-sniper/backups/state-$(date +\%Y\%m\%d-\%H\%M).db
+          && find {{ slot_sniper_coord_stack_dir }}/backups
+          -name 'state-*.db' -mtime +{{ slot_sniper_coord_backup_retain_days }}
+          -delete
+        minute: "{{ slot_sniper_coord_backup_minute }}"
+        hour: "{{ slot_sniper_coord_backup_hour }}"
+        # Root cron: the stack dir is root-owned 0700 and backups
+        # land in a container-UID-owned mount; the owner user could
+        # neither traverse nor prune. Backups stay unreadable to
+        # the muse user by construction.
+        user: root
+        state: "{{ 'present' if slot_sniper_coord_backup_enabled else 'absent' }}"

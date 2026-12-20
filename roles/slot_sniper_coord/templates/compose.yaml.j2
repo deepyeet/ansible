@@ -1,0 +1,90 @@
+# Managed by Ansible (slot_sniper_coord role). Do not edit manually.
+# Separate compose project from transmission on purpose: applying,
+# recreating, or removing this stack must never touch torrenter
+# containers. No published ports: the coordinator is reachable only
+# as its own tsnet node (userspace networking, plain Listen on the
+# tailnet); the bridge network exists for outbound control-plane /
+# DERP / webhook traffic only.
+name: slot-sniper
+
+services:
+  coord:
+    image: slot-sniper:{{ slot_sniper_coord_image_tag }}
+    build:
+      context: {{ slot_sniper_coord_source_dir }}
+      dockerfile: Dockerfile
+      args:
+        VERSION: "{{ slot_sniper_coord_image_tag }}"
+    container_name: slot-sniper-coord
+    command:
+      - coord
+      - --config
+      - /etc/slot-sniper/coord.toml
+{% if slot_sniper_coord_enroll %}
+      - --enroll
+{% endif %}
+{% if slot_sniper_coord_enroll %}
+    # Owner-placed one-time enrollment key; see defaults/main.yml.
+    # Removed (and enroll flipped off) immediately after enrollment.
+    env_file:
+      - ./enroll.env
+{% endif %}
+    environment:
+      - TZ={{ timezone | default('America/Los_Angeles') }}
+    volumes:
+      # Config is owner-placed (principals, webhook URL) and mounted
+      # read-only; the role creates the directory but never writes
+      # coord.toml/policy.toml.
+      - ./config:/etc/slot-sniper:ro
+      # Writable mounts are exactly data_dir and tsnet_state_dir
+      # (plus backups, written only by `coord backup` execs).
+      # data_dir is local ext4 (SQLite WAL + synchronous=FULL;
+      # never tmpfs/NFS). tsnet_state_dir is its own 0700 mount:
+      # node private key, never in the image, never backed up.
+      - ./state:/var/lib/slot-sniper
+      - ./tsnet:/var/lib/slot-sniper/tsnet
+      - ./backups:/var/lib/slot-sniper/backups
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      # Default profile + adjtimex allow; see defaults/main.yml.
+      # Without this the clock-sync checker gets EPERM and every
+      # lease claim fails closed. CAP_SYS_TIME is never granted.
+      - seccomp={{ slot_sniper_coord_stack_dir }}/seccomp.json
+    # Single instance, recreate-in-place: two coordinators sharing
+    # one SQLite DB / tsnet identity must never overlap.
+    deploy:
+      replicas: 1
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    mem_limit: {{ slot_sniper_coord_mem_limit }}
+    cpus: {{ slot_sniper_coord_cpus }}
+    pids_limit: {{ slot_sniper_coord_pids_limit }}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    # doctor is an offline audit (config/policy strict load, perm
+    # shape, DB schema/migration check), not a liveness probe: it
+    # never dials the tailnet. Slow interval because it opens the
+    # live DB (WAL + busy_timeout make that safe; migrations are a
+    # no-op once current). Exit 0 with warnings is healthy; only a
+    # FAIL marks the container unhealthy.
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/bin/slot-sniper
+        - doctor
+        - --coord-config
+        - /etc/slot-sniper/coord.toml
+        - --policy
+        - /etc/slot-sniper/policy.toml
+      interval: 5m
+      timeout: 30s
+      retries: 3
+      start_period: 60s
