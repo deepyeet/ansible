@@ -65,6 +65,24 @@ slot_sniper_coord_pids_limit: 128
 # fails closed (crash loop) instead of riding in the environment.
 slot_sniper_coord_enroll: false
 
+# Prep mode (deployed 2026-12-20, owner-authorized): run the live
+# image with --unsafe-loopback-test instead of tsnet. The loopback
+# transport binds 127.0.0.1 inside the container only, takes
+# synthetic peer identity from the config principals, and refuses
+# to start if TS_AUTHKEY is set or tsnet_state_dir exists. So in
+# prep mode the template (a) omits the tsnet volume mount entirely
+# (the host tsnet/ dir exists root-side, unmounted, so the
+# in-container tsnet_state_dir path is absent and the guard
+# passes), (b) sets network_mode: none (loopback only, no egress,
+# no published ports either way), and (c) must never combine with
+# slot_sniper_coord_enroll (asserted in tasks; the binary also
+# refuses the flag combination). Config principals in prep mode
+# are clearly-placeholder synthetics with no accounts; the owner
+# replaces config + flips this off (and enroll on, once) at
+# enrollment. Prep mode proves image/hardening/state/doctor/
+# backup/isolation; it enrolls nothing and dials nothing.
+slot_sniper_coord_prep_loopback: false
+
 # Pre-start doctor gate: run `doctor` one-off against the real
 # config/policy/state before (re)starting the coordinator; a FAIL
 # (exit 1) aborts the deploy. Warnings are expected and allowed
