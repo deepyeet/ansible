@@ -61,5 +61,14 @@ host_managed_users:
     shell: /bin/bash
     linger: true
     rootless_docker: true
+    home_mode: "0700"
     authorized_keys:
       - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID5por5MjFWxS3sNsr/OuE7PLYiKgzZPVusA3Tp4NDXf hatch"
+  # Glory's Muse: tailnet principal-glory-muse maps to this Unix user
+  # on sshmap-default hosts (Tailscale SSH, so no authorized_keys).
+  # No sudo, no docker; linger so her user services can run headless.
+  # home_mode keeps the two Muse homes mutually unreadable.
+  - username: "muse-glory"
+    shell: /bin/bash
+    linger: true
+    home_mode: "0700"
