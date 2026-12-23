@@ -5,7 +5,7 @@ reads originals from the NAS share's `3_Done`, decides what
 each photo is and which set it belongs to, and MOVES files
 into `4_Sorted` — into named albums for notable occasions,
 month buckets for everyday photos, and category folders for
-the rest. A human (the user) reviews the result and uploads
+the rest. A human reviews the result and uploads
 from `4_Sorted`; the sorter never talks to Google Photos.
 
 This README describes the system AS BUILT (2026-10-21,

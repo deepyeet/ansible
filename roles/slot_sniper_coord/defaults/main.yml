@@ -21,7 +21,7 @@ slot_sniper_coord_image_tag: "0.0.0-prep"
 # here (native arm64, same pattern as the torrenter helper images).
 # The agent's ~/workspace copy on the Pi is deliberately NOT the
 # build source: what runs as coordinator must be what the owner
-# placed on the the owner side.
+# placed on the owner side.
 slot_sniper_coord_source_dir: "/home/{{ ansible_user }}/src/slot-sniper-go"
 
 # Stack + state live root-owned under /srv (deviation from
