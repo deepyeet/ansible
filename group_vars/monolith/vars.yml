@@ -61,5 +61,14 @@ host_managed_users:
     shell: /bin/bash
     linger: true
     rootless_docker: true
+    home_mode: "0700"
     authorized_keys:
       - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID5por5MjFWxS3sNsr/OuE7PLYiKgzZPVusA3Tp4NDXf hatch"
+  # Second agent account, reached over Tailscale SSH only (no
+  # authorized_keys). No sudo, no docker; linger so its user
+  # services can run headless. home_mode keeps the two agent
+  # homes mutually unreadable.
+  - username: "muse2"
+    shell: /bin/bash
+    linger: true
+    home_mode: "0700"
