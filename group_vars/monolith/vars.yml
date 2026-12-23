@@ -59,6 +59,7 @@ tailscale_args: "--hostname raspberrypi --ssh"
 host_managed_users:
   - username: "muse"
     shell: /bin/bash
+    groups: "muses"
     linger: true
     rootless_docker: true
     home_mode: "0700"
@@ -67,8 +68,12 @@ host_managed_users:
   # Second agent account, reached over Tailscale SSH only (no
   # authorized_keys). No sudo, no docker; linger so its user
   # services can run headless. home_mode keeps the two agent
-  # homes mutually unreadable.
+  # homes mutually unreadable. Both share the supplementary
+  # 'muses' group for shared read/exec resources only; anything
+  # group-writable is cross-tenant writable, so shared binaries
+  # stay group-owned by 'muse' (writable by muse alone).
   - username: "muse2"
     shell: /bin/bash
+    groups: "muses"
     linger: true
     home_mode: "0700"

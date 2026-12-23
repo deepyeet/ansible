@@ -19,6 +19,16 @@
     label: "{{ item.username }}"
   when: item.rootless_docker | default(false) | bool
 
+- name: Ensure supplementary groups for managed users exist
+  ansible.builtin.group:
+    name: "{{ item }}"
+    state: present
+  loop: >-
+    {{ managed_users | selectattr('groups', 'defined')
+       | map(attribute='groups') | flatten | map('string') | join(',')
+       | split(',') | map('trim') | reject('equalto', '')
+       | unique | list }}
+
 - name: Ensure managed users exist
   ansible.builtin.user:
     name: "{{ item.username }}"
