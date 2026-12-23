@@ -30,6 +30,18 @@
   loop_control:
     label: "{{ item.username }}"
 
+- name: Enforce home directory mode for managed users
+  ansible.builtin.file:
+    path: "{{ item.home | default('/home/' + item.username) }}"
+    state: directory
+    owner: "{{ item.username }}"
+    group: "{{ item.username }}"
+    mode: "{{ item.home_mode }}"
+  loop: "{{ managed_users }}"
+  loop_control:
+    label: "{{ item.username }}"
+  when: item.home_mode is defined
+
 - name: Configure lingering for managed users
   ansible.builtin.command:
     cmd: "loginctl enable-linger {{ item.username }}"
