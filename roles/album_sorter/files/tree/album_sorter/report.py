@@ -1,5 +1,5 @@
 """Phase 4 - per-run report (spec Section 15). An audit artifact:
-the user's review surface before his manual archival steps."""
+The user's review surface before their manual archival steps."""
 from __future__ import annotations
 
 from collections import Counter

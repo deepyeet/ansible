@@ -175,7 +175,7 @@ class Config:
 
     # Phase 2 gates (notability judgment since 2026-10-15;
     # the 100-item count rule was superseded - see spec v1.4)
-    sweep_min_age_days: int = 60                  # KNOB (B29, the user 2026-10-17): a loose photo is
+    sweep_min_age_days: int = 60                  # KNOB (B29, 2026-10-17): a loose photo is
     # swept into its month bucket only once its capture time is
     # at least this old; younger loose photos stay held in
     # 3_Done so late-forming episodes can still claim them

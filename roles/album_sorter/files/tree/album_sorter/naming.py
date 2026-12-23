@@ -7,7 +7,7 @@ names unchecked.
 
 A denylist of disputed names was built first and REJECTED
 by the user the same day, correctly: a place name is not
-wrong in itself (he may visit Rattlesnake Lake for real
+wrong in itself (they may visit Rattlesnake Lake for real
 next year), a blacklist does not scale, and it confuses
 'wrong for that episode' with 'forbidden forever'.
 
