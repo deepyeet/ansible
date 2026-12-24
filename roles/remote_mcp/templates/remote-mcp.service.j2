@@ -1,5 +1,7 @@
 [Unit]
 Description=remote-mcp (native MCP tools as user {{ instance.user }}, tsnet node {{ instance.hostname }})
+StartLimitIntervalSec=300
+StartLimitBurst=10
 [Service]
 Type=simple
 {% for k, v in (instance.environment | default({})).items() %}
@@ -8,8 +10,6 @@ Environment={{ k }}={{ v }}
 ExecStart={{ remote_mcp_binary }} --hostname {{ instance.hostname }} --tags {{ instance.tags }}
 Restart=on-failure
 RestartSec=5
-StartLimitIntervalSec=300
-StartLimitBurst=10
 {% if instance.hardening | default('strict') == 'dev' %}
 UMask=0022
 KillMode=mixed

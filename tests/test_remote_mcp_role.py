@@ -1,7 +1,7 @@
 """A2 remote_mcp role tests: template rendering + anonymity.
 
-Strict hardening must render byte-for-byte as before A2 (the Pi
-units must not churn); dev profile and optional config keys only
+Strict hardening renders as before A2 except StartLimit* moved
+to [Unit] (systemd ignored them in [Service], observed live); dev profile and optional config keys only
 appear when set. No literal tag: values with a person's name in
 the role -- name-bearing callers come from vault variables.
 """
@@ -15,13 +15,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 OLD_UNIT = """[Unit]
 Description=remote-mcp (native MCP tools as user muse, tsnet node pi-muse)
+StartLimitIntervalSec=300
+StartLimitBurst=10
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/remote-mcp --hostname pi-muse --tags tag:pi-muse
 Restart=on-failure
 RestartSec=5
-StartLimitIntervalSec=300
-StartLimitBurst=10
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=%h -/mnt/expansion/muse
