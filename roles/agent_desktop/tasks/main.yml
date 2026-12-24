@@ -33,6 +33,23 @@
     name: "{{ agent_desktop_user }}"
     groups: [kvm]
     append: true
+# DESIGN467: no sudo for muse, and rootful docker group is root by
+# another name. With remote-mcp hardening=dev, either makes MCP
+# exec_command root. Root stays with ansible / Tailscale SSH.
+# Other groups (plugdev, kvm) are untouched.
+- name: Desktop user not in sudo or docker groups
+  ansible.builtin.shell: |
+    changed=0
+    for g in sudo docker; do
+      if id -nG "{{ agent_desktop_user }}" | tr ' ' '\n' | grep -qx "$g"; then
+        gpasswd -d "{{ agent_desktop_user }}" "$g" >/dev/null
+        changed=1
+      fi
+    done
+    [ "$changed" = 1 ] && echo removed || echo clean
+  register: agent_desktop_groups
+  changed_when: "'removed' in agent_desktop_groups.stdout"
+  when: not ansible_check_mode
 - name: Enable linger for desktop user
   ansible.builtin.command: {argv: [loginctl, enable-linger, "{{ agent_desktop_user }}"]}
   changed_when: false

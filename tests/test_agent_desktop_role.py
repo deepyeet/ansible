@@ -37,6 +37,9 @@ class AgentDesktopTests(unittest.TestCase):
             "/deskgw/desktop.sock"))
         self.assertFalse(inst["legacy_migration"])
         self.assertNotIn("uid", inst)
+        # Clean VM identity (P1): not the deleted WSL juju-muse node.
+        self.assertEqual(inst["hostname"], "vm-muse")
+        self.assertEqual(inst["tags"], "tag:vm-muse")
 
     def test_inventory_host(self):
         inv = yaml.safe_load((ROOT / "inventory.yml").read_text())
@@ -53,6 +56,9 @@ class AgentDesktopTests(unittest.TestCase):
         self.assertIn("deskgw_release_extract.changed", text)
         self.assertNotIn("restart, agent-xserver", text.split(
             "Restart deskgw-desktop on release change only")[1])
+        # No sudo/docker for muse (dev-hardening MCP exec != root).
+        self.assertIn("for g in sudo docker", text)
+        self.assertIn('gpasswd -d "{{ agent_desktop_user }}"', text)
 
     @unittest.skipUnless(
         __import__("importlib").util.find_spec("jinja2"),

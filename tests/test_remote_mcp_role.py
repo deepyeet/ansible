@@ -43,7 +43,7 @@ PI_INSTANCE = {
     "read_write_paths": "%h -/mnt/expansion/muse",
 }
 VM_INSTANCE = {
-    "user": "muse", "hostname": "juju-muse", "tags": "tag:res-mcp",
+    "user": "muse", "hostname": "vm-muse", "tags": "tag:vm-muse",
     "allowed_callers": ["node:muse.tail1d4696.ts.net"],
     "token_sha256_var": "vault_remote_mcp_vm_token_sha256",
     "read_write_paths": "%h", "hardening": "dev",
