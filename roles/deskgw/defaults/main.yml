@@ -41,8 +41,21 @@ deskgw_host_rdp_port: 3389
 deskgw_host_rdp_username: ""
 deskgw_host_rdp_domain: ""
 deskgw_host_rdp_cert_sha256: ""     # pinned, read at the PC
+# ironrdp-agent (Pi-side RDP client): pinned upstream release, installed
+# by this role to deskgw_host_rdp_binary (root:root 0755) whenever the
+# role is enabled, so the binary is in place before host RDP is ever
+# flipped on; it is not executed while host RDP is disabled. Upgrade =
+# bump version + url + BOTH sha256 pins together (archive pin from the
+# upstream .sha256 sidecar, binary pin from the extracted binary), then
+# re-run; the role reinstalls only when the installed binary differs.
+deskgw_ironrdp_agent_version: "0.2.0"
+deskgw_ironrdp_agent_url: "https://github.com/Devolutions/IronRDP/releases/download/ironrdp-agent-v0.2.0/ironrdp-agent-0.2.0-linux-arm64.tar.gz"
+deskgw_ironrdp_agent_archive_sha256: "e3c9125a5722684c36972b3128d62f288c2e6d69e9ad81907862c812cbbe5b42"
+deskgw_ironrdp_agent_binary_sha256: "af9ca0daf867cffa5e0b8003cc4a890a55a38fa405be12eda474dded079182ee"
 deskgw_host_rdp_binary: "/opt/deskgw/ironrdp-agent"
-deskgw_host_rdp_binary_sha256: ""   # mandatory pin when enabled
+# Pin written into config.json; defaults to the binary this role
+# installs. Overriding it to anything else fails the pin assert.
+deskgw_host_rdp_binary_sha256: "{{ deskgw_ironrdp_agent_binary_sha256 }}"
 deskgw_host_rdp_password_file: "/var/lib/deskgw/host-rdp-password"  # overlay path only, 0600 deskgw
 deskgw_host_rdp_width: 1600
 deskgw_host_rdp_height: 1000

@@ -4,9 +4,10 @@ Replaces `deploy/install-pi.sh` + `deploy/u10-pi-deskgw.sh` root scripts.
 Owner applies via deepyeet/ansible PR; agent does not push or run against Pi.
 
 ## Use (in ansible repo)
-No prebuilt artifact: the role clones the deskgw source repo on the Pi
+No prebuilt deskgw artifact: the role clones the deskgw source repo on the Pi
 at a pinned commit and builds the release archive there during the run,
-so an empty Pi + this repo + vault recreates the service. Owner sets in
+so an empty Pi + this repo + vault recreates the service. The one
+prebuilt binary is ironrdp-agent (below), pinned by sha256. Owner sets in
 group_vars/monolith/vars.yml: `deskgw_enabled: true`,
 `deskgw_repo_url`, `deskgw_repo_commit` (full 40-char SHA; upgrade =
 bump it), optionally `deskgw_repo_subdir` (default `connector/deskgw`)
@@ -23,7 +24,8 @@ private repo cloned over SSH (`git@github.com:deepyeet/deskgw.git`) with read-on
 
 Check first: `ansible-playbook playbooks/deskgw.yml --check --diff --tags deskgw`
 Apply: `ansible-playbook playbooks/deskgw.yml --tags deskgw`
-Note: check mode skips clone/build/extraction/provision/start, so clean check does not prove those.
+Note: check mode skips clone/build/extraction/provision/start and the
+ironrdp-agent download/install, so clean check does not prove those.
 
 ## Relay (lrcrelay, Windows host)
 Same source repo, same pinned commit, subdir `connector/lrcrelay`.
@@ -50,8 +52,11 @@ deskgw system user nologin, state/run 0700, git+python3 ensured, source
 cloned root-only to /opt/deskgw/src/<commit>, HEAD==pin and clean tree
 asserted, archive built on target in root-only /opt/deskgw/archives,
 extracted to root-owned /opt/deskgw/<commit12> + current symlink + bin/
-wrappers, hardened systemd unit, disk gate. Idempotent, check-mode safe
-(clone/build/provision skipped in check).
+wrappers, hardened systemd unit, disk gate, and pinned ironrdp-agent
+installed to /opt/deskgw/ironrdp-agent (root:root 0755; see Host RDP).
+Idempotent, check-mode safe (clone/build/provision and the
+ironrdp-agent download/install skipped in check; an already-correct
+ironrdp-agent binary also skips the download on real re-runs).
 
 Arm: `sudo -u deskgw /opt/deskgw/current/bin/deskgwctl arm lr-write --minutes 480 --reason edits`
 Then: tailscale serve https to 127.0.0.1:58791, verify muse cannot read
@@ -62,7 +67,14 @@ deskgw_enabled in group_vars/monolith/vars.yml.
 Upgrade: bump deskgw_repo_commit, re-run; new commit release dir, current
 symlink flips, handler restarts, health check (401 unauth) verifies.
 Rollback: set deskgw_repo_commit back to the previous SHA and re-run
-(source/archive/release for it are retained); config/secrets unchanged. Removal: disable service, remove unit,
+(source/archive/release for it are retained); config/secrets unchanged.
+ironrdp-agent upgrade/rollback: bump deskgw_ironrdp_agent_version,
+deskgw_ironrdp_agent_url, deskgw_ironrdp_agent_archive_sha256 (from the
+upstream release's .sha256 sidecar) and
+deskgw_ironrdp_agent_binary_sha256 (sha256 of the extracted binary)
+together in defaults, then re-run; the role downloads only when the
+installed binary differs from the pin and asserts the result.
+Removal: disable service, remove unit,
 /opt/deskgw, /var/lib/deskgw, deskgw user.
 
 ## Host RDP (disabled by default, DESIGN-RDP)
@@ -75,8 +87,16 @@ never read). The role merges only connection parameters + overlay PATH into
 config.json via `deskgw host-config` (stdin JSON); no password value ever
 passes through Ansible, the repo, or config. Owner live-view/STOP stub needs
 `deskgw_owner_token_sha256` (hash only; passkey is the recommended final
-mechanism). Still owner-side before any enable: U0 spike, ironrdp-agent
-binary install (pinned, root-owned), Windows firewall Pi-only 3389, tailnet
-ACL, and extending monolith nftables muse/muse2 egress drop to host:3389.
+mechanism). The ironrdp-agent binary is no longer an owner-side step:
+whenever the role is enabled it installs the pinned upstream release
+(defaults: deskgw_ironrdp_agent_version 0.2.0, linux-arm64 archive from
+github.com/Devolutions/IronRDP, archive + binary sha256 pins) to
+/opt/deskgw/ironrdp-agent root:root 0755, staging the archive under
+root-only /opt/deskgw/archives. It is installed before host RDP is ever
+enabled and is not executed while host RDP is disabled;
+deskgw_host_rdp_binary_sha256 defaults to the installed binary's pin.
+Still owner-side before any enable: U0 spike, Windows firewall Pi-only
+3389, tailnet ACL, and extending monolith nftables muse/muse2 egress
+drop to host:3389.
 Rollback: `deskgw_host_rdp_enabled: false`, re-run, revoke lease, remove
 overlay + firewall rule; Lightroom untouched.

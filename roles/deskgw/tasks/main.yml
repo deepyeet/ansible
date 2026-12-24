@@ -16,13 +16,20 @@
           - deskgw_repo_subdir is match('^[A-Za-z0-9._/-]+/deskgw$')
           - deskgw_relay_url is match('^https?://([A-Za-z0-9.-]+\.ts\.net|100\.[0-9.]+|127\.0\.0\.1):[0-9]+$')
           - deskgw_repo_url is not match('^(git@|ssh://)') or (vault_deskgw_deploy_key | default('') | length) > 100
-        fail_msg: "Set deskgw_repo_url/repo_commit (40-char pin)/repo_subdir/relay_url and vault_deskgw_deploy_key for SSH clone."
+          - deskgw_ironrdp_agent_version is match('^[0-9]+\.[0-9]+\.[0-9]+$')
+          - deskgw_ironrdp_agent_url is match('^https://github\.com/Devolutions/IronRDP/releases/download/[^\s]+-linux-arm64\.tar\.gz$')
+          - deskgw_ironrdp_agent_archive_sha256 is match('^[0-9a-f]{64}$')
+          - deskgw_ironrdp_agent_binary_sha256 is match('^[0-9a-f]{64}$')
+          - deskgw_host_rdp_binary is match('^/[^\s]+/ironrdp-agent$')
+        fail_msg: "Set deskgw_repo_url/repo_commit (40-char pin)/repo_subdir/relay_url, vault_deskgw_deploy_key for SSH clone, and the ironrdp-agent version/url/sha256 pins."
 
     - name: Release dir is pinned commit (immutable per source)
       ansible.builtin.set_fact:
         deskgw_release_dir: "{{ deskgw_install_root }}/{{ deskgw_repo_commit[:12] }}"
         deskgw_src_dir: "{{ deskgw_install_root }}/src/{{ deskgw_repo_commit }}"
         deskgw_archive_path: "{{ deskgw_install_root }}/archives/deskgw-{{ deskgw_repo_commit[:12] }}.tgz"
+        deskgw_ironrdp_archive_path: "{{ deskgw_install_root }}/archives/ironrdp-agent-{{ deskgw_ironrdp_agent_version }}-linux-arm64.tar.gz"
+        deskgw_ironrdp_extract_dir: "{{ deskgw_install_root }}/archives/ironrdp-agent-{{ deskgw_ironrdp_agent_version }}"
 
     - name: Check free disk on /
       ansible.builtin.command: df -Pk /
@@ -74,6 +81,103 @@
       loop:
         - "{{ deskgw_install_root }}/src"
         - "{{ deskgw_install_root }}/archives"
+
+    # ironrdp-agent: pinned upstream arm64 release, installed root-owned
+    # whether or not host RDP is enabled yet (never executed while it is
+    # disabled), so enabling host RDP later needs no manual binary step.
+    # Stat first: a binary already matching pin+owner+mode skips the
+    # download entirely (idempotent, offline-safe re-runs). The whole
+    # download/extract/copy chain is skipped in check mode, like the
+    # clone/build chain below: get_url would otherwise download for real
+    # and fail on a fresh target whose staging dirs only exist as
+    # check-mode predictions.
+    - name: Stat installed ironrdp-agent
+      ansible.builtin.stat:
+        path: "{{ deskgw_host_rdp_binary }}"
+        checksum_algorithm: sha256
+      register: deskgw_ironrdp_stat
+
+    - name: Decide whether ironrdp-agent needs (re)install
+      ansible.builtin.set_fact:
+        deskgw_ironrdp_needs_install: >-
+          {{ not (deskgw_ironrdp_stat.stat.isreg | default(false))
+             or (deskgw_ironrdp_stat.stat.checksum | default(''))
+                != deskgw_ironrdp_agent_binary_sha256
+             or (deskgw_ironrdp_stat.stat.mode | default('')) != '0755'
+             or (deskgw_ironrdp_stat.stat.pw_name | default('')) != 'root'
+             or (deskgw_ironrdp_stat.stat.gr_name | default('')) != 'root' }}
+
+    - name: ironrdp-agent install skipped in check mode
+      ansible.builtin.debug:
+        msg: >-
+          Check mode: would download ironrdp-agent
+          {{ deskgw_ironrdp_agent_version }} (archive sha256 pinned) and
+          install it to {{ deskgw_host_rdp_binary }} root:root 0755.
+      when:
+        - ansible_check_mode
+        - deskgw_ironrdp_needs_install | bool
+
+    - name: Install pinned ironrdp-agent
+      when:
+        - not ansible_check_mode
+        - deskgw_ironrdp_needs_install | bool
+      block:
+        - name: Download ironrdp-agent archive (sha256 pinned)
+          ansible.builtin.get_url:
+            url: "{{ deskgw_ironrdp_agent_url }}"
+            dest: "{{ deskgw_ironrdp_archive_path }}"
+            checksum: "sha256:{{ deskgw_ironrdp_agent_archive_sha256 }}"
+            owner: root
+            group: root
+            mode: "0600"
+
+        - name: ironrdp-agent extract dir root-only
+          ansible.builtin.file:
+            path: "{{ deskgw_ironrdp_extract_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0700"
+
+        # No creates=: this block only runs when the installed binary is
+        # missing/wrong, and re-extracting from the checksum-verified
+        # archive also repairs a corrupt staging copy.
+        - name: Extract ironrdp-agent archive
+          ansible.builtin.unarchive:
+            src: "{{ deskgw_ironrdp_archive_path }}"
+            dest: "{{ deskgw_ironrdp_extract_dir }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "u=rwX,go="
+
+        - name: Install ironrdp-agent binary root 0755
+          ansible.builtin.copy:
+            src: "{{ deskgw_ironrdp_extract_dir }}/ironrdp-agent"
+            dest: "{{ deskgw_host_rdp_binary }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0755"
+          notify: Restart deskgw
+
+    - name: Re-stat ironrdp-agent after install
+      ansible.builtin.stat:
+        path: "{{ deskgw_host_rdp_binary }}"
+        checksum_algorithm: sha256
+      register: deskgw_ironrdp_stat_after
+      when: not ansible_check_mode
+
+    - name: Assert installed ironrdp-agent matches binary pin
+      ansible.builtin.assert:
+        that:
+          - deskgw_ironrdp_stat_after.stat.isreg | default(false)
+          - deskgw_ironrdp_stat_after.stat.checksum == deskgw_ironrdp_agent_binary_sha256
+          - deskgw_ironrdp_stat_after.stat.mode == '0755'
+          - deskgw_ironrdp_stat_after.stat.pw_name == 'root'
+          - deskgw_ironrdp_stat_after.stat.gr_name == 'root'
+        fail_msg: "Installed ironrdp-agent does not match the pinned binary sha256/root/0755; refusing to continue."
+      when: not ansible_check_mode
 
     - name: Install vault deploy key root-only 0600
       ansible.builtin.copy:
@@ -280,7 +384,11 @@
           - deskgw_host_binary.stat.exists
           - deskgw_host_binary.stat.checksum == deskgw_host_rdp_binary_sha256
         fail_msg: "ironrdp-agent missing or sha256 pin mismatch; not enabling host RDP."
-      when: deskgw_host_rdp_enabled | bool
+      # In check mode the install above is skipped, so a missing/wrong
+      # binary there only predicts the install a real run would do.
+      when:
+        - deskgw_host_rdp_enabled | bool
+        - not (ansible_check_mode and deskgw_ironrdp_needs_install | bool)
 
     - name: Stat password overlay when host RDP enabled (never read)
       ansible.builtin.stat:
