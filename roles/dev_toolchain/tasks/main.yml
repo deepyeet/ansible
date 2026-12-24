@@ -49,7 +49,7 @@
 - name: Make JDK 21 the default java/javac
   ansible.builtin.shell: >-
     [ "$(readlink -f /etc/alternatives/{{ item }})" =
-      "/usr/lib/jvm/java-21-openjdk-amd64/bin/{{ item }}" ] ||
+    "/usr/lib/jvm/java-21-openjdk-amd64/bin/{{ item }}" ] ||
     update-alternatives --set {{ item }}
     /usr/lib/jvm/java-21-openjdk-amd64/bin/{{ item }}
   register: dev_toolchain_java_alt
@@ -144,11 +144,26 @@
   ansible.builtin.shell: >-
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs
     | sh -s -- -y --profile minimal --default-toolchain stable
-      --component clippy,rustfmt
+    --component clippy,rustfmt
   become: true
   become_user: "{{ dev_toolchain_user }}"
   args:
     creates: "/home/{{ dev_toolchain_user }}/.cargo/bin/rustc"
+
+# The creates guard above skips a partial install (rustc present,
+# components missing), so ensure clippy/rustfmt separately.
+- name: Ensure clippy and rustfmt components
+  ansible.builtin.shell: |
+    installed="$(/home/{{ dev_toolchain_user }}/.cargo/bin/rustup component list --installed)"
+    if echo "$installed" | grep -q '^clippy-' && echo "$installed" | grep -q '^rustfmt-'; then
+      echo present
+    else
+      /home/{{ dev_toolchain_user }}/.cargo/bin/rustup component add clippy rustfmt
+    fi
+  become: true
+  become_user: "{{ dev_toolchain_user }}"
+  register: dev_toolchain_rust_components
+  changed_when: "'present' not in dev_toolchain_rust_components.stdout"
 
 # --- Chrome (official .deb; avoids Ubuntu chromium snap transition) -------
 - name: Check for google-chrome
