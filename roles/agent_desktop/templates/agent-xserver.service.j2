@@ -1,6 +1,9 @@
 [Unit]
 Description=Agent X server {{ agent_desktop_display }} ({{ agent_desktop_server }})
-After=default.target
+{# No After=default.target: with WantedBy=default.target here and
+   deskgw-desktop After=agent-xserver, systemd found an ordering
+   cycle at boot and deleted deskgw-desktop/start (observed live
+   after reboot: desktop service inactive, DESKTOP_UNAVAILABLE). #}
 [Service]
 Type=simple
 RuntimeDirectory=agent-xserver

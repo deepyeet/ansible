@@ -72,6 +72,8 @@ class AgentDesktopTests(unittest.TestCase):
         self.assertIn("-nolisten tcp", unit)
         self.assertIn("RuntimeDirectoryMode=0700", unit)
         self.assertNotIn("Xvnc", unit)
+        # Ordering cycle at boot deleted deskgw-desktop/start live.
+        self.assertNotIn("After=default.target", unit)
 
     @unittest.skipUnless(
         __import__("importlib").util.find_spec("jinja2"),
