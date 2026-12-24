@@ -8,7 +8,7 @@
   vars:
     deskgw_enabled: true
     deskgw_repo_url: "git@github.com:deepyeet/deskgw.git"
-    deskgw_repo_commit: "f9e7a84c5a0cbed0d48592bdfed894a98a8f32af"
+    deskgw_repo_commit: "e70ac5770cd6b6961759f1d9b0c1a7f352101da7"
   roles:
     - role: deskgw
       tags: [deskgw]
