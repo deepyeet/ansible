@@ -13,10 +13,19 @@ Empty target + ansible + vault recreates except tsnet enrollment state
 (one-time auth key, owner) and token itself (vault of client).
 Upgrade: bump remote_mcp_repo_commit, re-run.
 
-Multi-instance (2026-12-24): remote_mcp_instances list; muse (pi-muse,
-tag:pi-muse) and muse2 (pi-muse2, tag:res-mcp, caller
-tag:principal-glory-muse). Each: own user/uid, linger, config with vault
-token hash only (vault_remote_mcp_token_sha256 /
-vault_remote_mcp_muse2_token_sha256), unit, old pi-muse-mcp dirs migrated
-preserving tsnet enrollment, restart on config/unit/binary change,
-is-active verified. Binary built once from pinned commit.
+Multi-instance: remote_mcp_instances list in group_vars (role default
+is empty). Each instance: own user, tsnet hostname/tag, caller
+allowlist (name-bearing caller tags come from vault variables, never
+literals in this repo), config with vault token hash only, user unit,
+restart on config/unit/binary change, is-active verified. Binary
+built once from pinned commit (GOTOOLCHAIN=auto; version stamped via
+ldflags).
+
+Instance options (A2, DESIGN467): uid (omit to keep the account's
+uid), hardening strict|dev (dev drops the sandbox options for a dev
+VM where the VM itself is the sandbox: UMask=0022, KillMode=mixed),
+disabled_tools, desktop_socket (forwarded at /desktop/ by
+remote-mcp; written to config only when set, so older binaries that
+reject unknown keys still start), environment (unit Environment=
+lines), legacy_migration (default true; false skips the old
+pi-muse-mcp stop/migrate/remove steps on fresh machines).

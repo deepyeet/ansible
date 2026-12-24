@@ -5,7 +5,21 @@
       - lookup('vars', instance.token_sha256_var, default='') is match('^[0-9a-f]{64}$')
     fail_msg: "Vault token hash (hash only) missing/invalid for {{ instance.user }}"
 - name: "Ensure user {{ instance.user }}"
-  ansible.builtin.user: {name: "{{ instance.user }}", uid: "{{ instance.uid }}", shell: /bin/bash, create_home: true}
+  ansible.builtin.user:
+    name: "{{ instance.user }}"
+    # uid omitted keeps the account's existing uid (A2): the old
+    # role would renumber an existing user.
+    uid: "{{ instance.uid | default(omit) }}"
+    shell: /bin/bash
+    create_home: true
+- name: "Resolve uid {{ instance.user }}"
+  ansible.builtin.command: {argv: [id, -u, "{{ instance.user }}"]}
+  register: remote_mcp_uid
+  changed_when: false
+  check_mode: false
+- name: "Record uid {{ instance.user }}"
+  ansible.builtin.set_fact:
+    remote_mcp_instance_uid: "{{ remote_mcp_uid.stdout | trim }}"
 - name: "Enable linger {{ instance.user }}"
   ansible.builtin.command: {argv: [loginctl, enable-linger, "{{ instance.user }}"]}
   changed_when: false
@@ -18,9 +32,9 @@
     case "$state" in inactive|failed) ;; *) echo "old pi-muse-mcp still $state; refusing" >&2; exit 1;; esac
   become: true
   become_user: "{{ instance.user }}"
-  environment: {XDG_RUNTIME_DIR: "/run/user/{{ instance.uid }}"}
+  environment: {XDG_RUNTIME_DIR: "/run/user/{{ remote_mcp_instance_uid }}"}
   changed_when: false
-  when: not ansible_check_mode
+  when: not ansible_check_mode and (instance.legacy_migration | default(true) | bool)
 - name: "Migrate old config/state dirs {{ instance.user }} (preserves tsnet enrollment)"
   ansible.builtin.shell: |
     set -eu
@@ -34,7 +48,7 @@
     done
   register: remote_mcp_migrate
   changed_when: "'migrated' in remote_mcp_migrate.stdout"
-  when: not ansible_check_mode
+  when: not ansible_check_mode and (instance.legacy_migration | default(true) | bool)
 - name: "Config and state dirs {{ instance.user }}"
   ansible.builtin.file:
     path: "/home/{{ instance.user }}/{{ item }}"
@@ -64,33 +78,33 @@
   ansible.builtin.file:
     path: "/home/{{ instance.user }}/.config/systemd/user/pi-muse-mcp.service"
     state: absent
-  when: not ansible_check_mode
+  when: not ansible_check_mode and (instance.legacy_migration | default(true) | bool)
 - name: "Daemon reload {{ instance.user }}"
   ansible.builtin.command: {argv: [systemctl, --user, daemon-reload]}
   become: true
   become_user: "{{ instance.user }}"
-  environment: {XDG_RUNTIME_DIR: "/run/user/{{ instance.uid }}"}
+  environment: {XDG_RUNTIME_DIR: "/run/user/{{ remote_mcp_instance_uid }}"}
   changed_when: false
   when: not ansible_check_mode
 - name: "Enable and start {{ instance.user }}"
   ansible.builtin.command: {argv: [systemctl, --user, enable, --now, remote-mcp]}
   become: true
   become_user: "{{ instance.user }}"
-  environment: {XDG_RUNTIME_DIR: "/run/user/{{ instance.uid }}"}
+  environment: {XDG_RUNTIME_DIR: "/run/user/{{ remote_mcp_instance_uid }}"}
   changed_when: false
   when: not ansible_check_mode
 - name: "Restart on change {{ instance.user }}"
   ansible.builtin.command: {argv: [systemctl, --user, restart, remote-mcp]}
   become: true
   become_user: "{{ instance.user }}"
-  environment: {XDG_RUNTIME_DIR: "/run/user/{{ instance.uid }}"}
+  environment: {XDG_RUNTIME_DIR: "/run/user/{{ remote_mcp_instance_uid }}"}
   changed_when: true
   when: not ansible_check_mode and (remote_mcp_config.changed or remote_mcp_unit.changed or (remote_mcp_binary_install.changed | default(false)))
 - name: "Verify active {{ instance.user }}"
   ansible.builtin.command: {argv: [systemctl, --user, is-active, remote-mcp]}
   become: true
   become_user: "{{ instance.user }}"
-  environment: {XDG_RUNTIME_DIR: "/run/user/{{ instance.uid }}"}
+  environment: {XDG_RUNTIME_DIR: "/run/user/{{ remote_mcp_instance_uid }}"}
   changed_when: false
   register: remote_mcp_active
   failed_when: remote_mcp_active.stdout | trim != 'active'

@@ -72,3 +72,22 @@ host_managed_users:
     shell: /bin/bash
     linger: true
     home_mode: "0700"
+
+# remote-mcp instances on the Pi (moved from role defaults, A2).
+# vault_remote_mcp_muse2_caller_tag must exist in vault before the
+# next remote_mcp run on the Pi (value: the muse2 caller tag).
+remote_mcp_instances:
+  - user: muse
+    uid: 1001
+    hostname: pi-muse
+    tags: "tag:pi-muse"
+    allowed_callers: ["node:muse.tail1d4696.ts.net"]
+    token_sha256_var: vault_remote_mcp_token_sha256
+    read_write_paths: "%h -/mnt/expansion/muse"
+  - user: muse2
+    uid: 1002
+    hostname: pi-muse2
+    tags: "tag:res-mcp"
+    allowed_callers: ["{{ vault_remote_mcp_muse2_caller_tag }}"]
+    token_sha256_var: vault_remote_mcp_muse2_token_sha256
+    read_write_paths: "%h"

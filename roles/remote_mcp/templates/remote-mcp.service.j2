@@ -2,11 +2,18 @@
 Description=remote-mcp (native MCP tools as user {{ instance.user }}, tsnet node {{ instance.hostname }})
 [Service]
 Type=simple
+{%- for k, v in (instance.environment | default({})).items() %}
+Environment={{ k }}={{ v }}
+{%- endfor %}
 ExecStart={{ remote_mcp_binary }} --hostname {{ instance.hostname }} --tags {{ instance.tags }}
 Restart=on-failure
 RestartSec=5
 StartLimitIntervalSec=300
 StartLimitBurst=10
+{%- if instance.hardening | default('strict') == 'dev' %}
+UMask=0022
+KillMode=mixed
+{%- else %}
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths={{ instance.read_write_paths }}
@@ -16,5 +23,6 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 UMask=0077
+{%- endif %}
 [Install]
 WantedBy=default.target

@@ -4,21 +4,11 @@ remote_mcp_repo_url: "git@github.com:deepyeet/remote-mcp.git"
 remote_mcp_repo_commit: "17b921b4c92a6d9da18ef6e43068efd765dd0151"
 remote_mcp_repo_key_file: "/opt/remote-mcp/deploy_key"
 remote_mcp_binary: "/usr/local/bin/remote-mcp"
-# Each instance: own Unix user, tsnet hostname/tag, caller allowlist,
-# vault var holding token SHA256 hash only (never token plaintext).
-remote_mcp_instances:
-  - user: muse
-    uid: 1001
-    hostname: pi-muse
-    tags: "tag:pi-muse"
-    allowed_callers: ["node:muse.tail1d4696.ts.net"]
-    token_sha256_var: vault_remote_mcp_token_sha256
-    read_write_paths: "%h -/mnt/expansion/muse"
-  - user: muse2
-    uid: 1002
-    hostname: pi-muse2
-    tags: "tag:res-mcp"
-    allowed_callers: ["tag:principal-glory-muse"]
-    token_sha256_var: vault_remote_mcp_muse2_token_sha256
-    read_write_paths: "%h"
+# Instances live in group_vars (A2): each has user, hostname, tags,
+# allowed_callers, token_sha256_var (vault var holding the token
+# SHA256 hash only, never plaintext), read_write_paths, and
+# optionally uid (omit to keep the account's uid), hardening
+# (strict|dev, default strict), disabled_tools, desktop_socket,
+# environment, legacy_migration (default true).
+remote_mcp_instances: []
 # vault_remote_mcp_deploy_key: PEM, vault only
