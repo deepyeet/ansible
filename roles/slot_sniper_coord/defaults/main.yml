@@ -24,7 +24,7 @@ slot_sniper_coord_image_tag: "0.0.0-prep"
 # placed on the owner side.
 slot_sniper_coord_source_dir: "/srv/slot-sniper/src"
 slot_sniper_coord_repo_url: "git@github.com:deepyeet/slot-sniper-go.git"
-slot_sniper_coord_repo_commit: ""
+slot_sniper_coord_repo_commit: "7f27af68b885c52362e41d8dfb2f2dadfdf6e4aa"
 slot_sniper_coord_repo_key_file: "/srv/slot-sniper/deploy_key"
 # vault_slot_sniper_deploy_key: PEM, vault only
 
