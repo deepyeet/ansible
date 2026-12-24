@@ -1,8 +1,2 @@
 ---
-- name: Restart remote-mcp user service
-  ansible.builtin.command:
-    argv: [systemctl, --user, restart, remote-mcp]
-  become: true
-  become_user: "{{ remote_mcp_user }}"
-  environment: {XDG_RUNTIME_DIR: "/run/user/1001"}
-  when: not ansible_check_mode
+# Restarts are per-instance inline (config/unit/binary change); no handlers.

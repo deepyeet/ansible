@@ -1,5 +1,5 @@
 {
-  "token_sha256": "{{ vault_remote_mcp_token_sha256 }}",
-  "allowed_callers": {{ remote_mcp_allowed_callers | to_json }},
-  "audit_log": "/home/{{ remote_mcp_user }}/.local/state/remote-mcp/audit.jsonl"
+  "token_sha256": "{{ lookup('vars', instance.token_sha256_var) }}",
+  "allowed_callers": {{ instance.allowed_callers | to_json }},
+  "audit_log": "/home/{{ instance.user }}/.local/state/remote-mcp/audit.jsonl"
 }

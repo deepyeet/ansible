@@ -11,13 +11,7 @@
           - remote_mcp_repo_commit is match('^[0-9a-f]{40}$')
           - vault_remote_mcp_deploy_key | default('') | length > 100
           - vault_remote_mcp_token_sha256 | default('') is match('^[0-9a-f]{64}$')
-        fail_msg: "Set pinned commit and vault deploy key + token hash (hash only)."
-    - name: Ensure muse user
-      ansible.builtin.user: {name: "{{ remote_mcp_user }}", shell: /bin/bash, create_home: true}
-    - name: Enable linger
-      ansible.builtin.command: {argv: [loginctl, enable-linger, "{{ remote_mcp_user }}"]}
-      changed_when: false
-      when: not ansible_check_mode
+        fail_msg: "Set pinned commit and vault deploy key."
     - name: Install dirs root-only
       ansible.builtin.file:
         path: "{{ item }}"
@@ -91,7 +85,7 @@
         owner: root
         group: root
         mode: "0755"
-      notify: Restart remote-mcp user service
+      register: remote_mcp_binary_install
       when: not ansible_check_mode
     - name: Record build stamp after install
       ansible.builtin.copy:
@@ -102,17 +96,6 @@
         group: root
         mode: "0600"
       when: not ansible_check_mode
-    - name: Stop and disable old user service
-      ansible.builtin.shell: |
-        systemctl --user stop pi-muse-mcp 2>/dev/null || true
-        systemctl --user disable pi-muse-mcp 2>/dev/null || true
-        state=$(systemctl --user is-active pi-muse-mcp 2>/dev/null || true)
-        case "$state" in inactive|failed) ;; *) echo "old pi-muse-mcp still $state; refusing" >&2; exit 1;; esac
-      become: true
-      become_user: "{{ remote_mcp_user }}"
-      environment: {XDG_RUNTIME_DIR: "/run/user/{{ remote_mcp_uid | default(1001) }}"}
-      changed_when: false
-      when: not ansible_check_mode
     - name: Compat symlink old binary path (live units/scripts)
       ansible.builtin.file:
         src: "{{ remote_mcp_binary }}"
@@ -120,63 +103,7 @@
         state: link
         force: true
       when: not ansible_check_mode
-    - name: Migrate old config/state dirs (preserves tsnet enrollment)
-      ansible.builtin.shell: |
-        set -eu
-        for d in .config .local/state; do
-          old="/home/{{ remote_mcp_user }}/$d/pi-muse-mcp"
-          new="/home/{{ remote_mcp_user }}/$d/remote-mcp"
-          if [ -e "$old" ]; then
-            if [ -e "$new" ]; then echo "both $old and $new exist; refusing" >&2; exit 1; fi
-            mv "$old" "$new"; echo migrated
-          fi
-        done
-      register: remote_mcp_migrate
-      changed_when: "'migrated' in remote_mcp_migrate.stdout"
-      when: not ansible_check_mode
-    - name: Config and state dirs
-      ansible.builtin.file:
-        path: "/home/{{ remote_mcp_user }}/{{ item }}"
-        state: directory
-        owner: "{{ remote_mcp_user }}"
-        group: "{{ remote_mcp_user }}"
-        mode: '0700'
-      loop: [.config/remote-mcp, .local/state/remote-mcp, .config/systemd/user]
-    - name: Config hash only
-      ansible.builtin.template:
-        src: config.json.j2
-        dest: "/home/{{ remote_mcp_user }}/.config/remote-mcp/config.json"
-        owner: "{{ remote_mcp_user }}"
-        group: "{{ remote_mcp_user }}"
-        mode: '0600'
-      no_log: true
-      notify: Restart remote-mcp user service
-    - name: User unit
-      ansible.builtin.template:
-        src: remote-mcp.service.j2
-        dest: "/home/{{ remote_mcp_user }}/.config/systemd/user/remote-mcp.service"
-        owner: "{{ remote_mcp_user }}"
-        group: "{{ remote_mcp_user }}"
-        mode: '0644'
-      notify: Restart remote-mcp user service
-    - name: Remove old user unit
-      ansible.builtin.file:
-        path: "/home/{{ remote_mcp_user }}/.config/systemd/user/pi-muse-mcp.service"
-        state: absent
-      when: not ansible_check_mode
-    - name: Enable user service
-      ansible.builtin.command:
-        argv: [systemctl, --user, daemon-reload]
-      become: true
-      become_user: "{{ remote_mcp_user }}"
-      environment: {XDG_RUNTIME_DIR: "/run/user/{{ remote_mcp_uid | default(1001) }}"}
-      changed_when: false
-      when: not ansible_check_mode
-    - name: Start user service
-      ansible.builtin.command:
-        argv: [systemctl, --user, enable, --now, remote-mcp]
-      become: true
-      become_user: "{{ remote_mcp_user }}"
-      environment: {XDG_RUNTIME_DIR: "/run/user/{{ remote_mcp_uid | default(1001) }}"}
-      changed_when: false
-      when: not ansible_check_mode
+    - name: Deploy instances
+      ansible.builtin.include_tasks: instance.yml
+      loop: "{{ remote_mcp_instances }}"
+      loop_control: {loop_var: instance, label: "{{ instance.user }}"}
