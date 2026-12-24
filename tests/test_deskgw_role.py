@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-PIN = "b3cf528949373dd242bc2761967eacd258512e47"
+PIN = "182343f4864fc664ddea3b73ae84ae37d9cb6222"
 OLD_PIN = "4782591d4af6b0908ec0e266e03e1d32a27e9c39"
 
 
