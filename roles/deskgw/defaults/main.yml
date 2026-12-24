@@ -13,7 +13,9 @@ deskgw_install_root: /opt/deskgw
 # upgrading = bump commit, re-run. Subdir is the deskgw package dir
 # inside the repo (basename must be "deskgw").
 deskgw_repo_url: "git@github.com:deepyeet/deskgw.git"
-deskgw_repo_commit: "e70ac5770cd6b6961759f1d9b0c1a7f352101da7"
+# THE pin: the only place it is set. Not in the playbook vars: (those
+# outrank group_vars and would silently shadow a bump anywhere else).
+deskgw_repo_commit: "4782591d4af6b0908ec0e266e03e1d32a27e9c39"
 deskgw_repo_subdir: "connector/deskgw"
 # Private repo: read-only deploy key private half lives in vault as
 # vault_deskgw_deploy_key; role installs it root-only 0600 at this path
@@ -35,7 +37,20 @@ deskgw_provision: true
 # separately reviewed step (U0 spike + view-only first); these vars only
 # carry connection parameters and the password overlay PATH. No password
 # value ever goes through this role/repo/config.
+#
+# deskgw_host_rdp_manage gates whether this role owns the host_rdp block
+# in config.json at all. False (default): the host validation/stat/assert
+# and merge tasks are skipped and config.json is left byte-identical, so
+# a hand-edited live block (host control already enabled on the Pi)
+# survives a routine run. True: the role merges the vars below into
+# config.json, including enabled: false as an intentional rollback.
+# Only flip it once every value below comes from vault (U0b).
+deskgw_host_rdp_manage: false
 deskgw_host_rdp_enabled: false
+# Lease guard: a run refuses to flip the release symlink/wrappers/unit
+# (and so restart the gateway) while a lease is active, because a
+# restart ends the lease. Override per run only: -e deskgw_force=true.
+deskgw_force: false
 deskgw_host_rdp_host: ""            # juju-pc tailnet FQDN (*.ts.net) or tailnet IP
 deskgw_host_rdp_port: 3389
 deskgw_host_rdp_username: ""

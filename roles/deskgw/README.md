@@ -1,16 +1,19 @@
 # deskgw Ansible role (Pi, Lightroom gateway; host RDP disabled by default)
 
 Replaces `deploy/install-pi.sh` + `deploy/u10-pi-deskgw.sh` root scripts.
-Owner applies via deepyeet/ansible PR; agent does not push or run against Pi.
+Owner runs it against the Pi; a routine run must not downgrade the
+live gateway, rewrite its config, or restart it under a lease (below).
 
 ## Use (in ansible repo)
 No prebuilt deskgw artifact: the role clones the deskgw source repo on the Pi
 at a pinned commit and builds the release archive there during the run,
 so an empty Pi + this repo + vault recreates the service. The one
-prebuilt binary is ironrdp-agent (below), pinned by sha256. Owner sets in
-group_vars/monolith/vars.yml: `deskgw_enabled: true`,
-`deskgw_repo_url`, `deskgw_repo_commit` (full 40-char SHA; upgrade =
-bump it), optionally `deskgw_repo_subdir` (default `connector/deskgw`)
+prebuilt binary is ironrdp-agent (below), pinned by sha256. The source pin (`deskgw_repo_url`, `deskgw_repo_commit`, full 40-char
+SHA) lives only in `roles/deskgw/defaults/main.yml` — that is the one
+place to bump on upgrade. Never set it in the playbook `vars:` (they
+outrank group_vars and would silently shadow a bump elsewhere) or in
+group_vars. Owner sets `deskgw_enabled: true` (the playbook already
+does), optionally `deskgw_repo_subdir` (default `connector/deskgw`)
 private repo cloned over SSH (`git@github.com:deepyeet/deskgw.git`) with read-only deploy key from vault `vault_deskgw_deploy_key`, installed root-only 0600 at `deskgw_repo_key_file` (default `/opt/deskgw/deploy_key`). Run
 `deploy/make-vault-bearer.sh` once (vault password prompt only).
 
@@ -51,20 +54,28 @@ rotate secrets.
 deskgw system user nologin, state/run 0700, git+python3 ensured, source
 cloned root-only to /opt/deskgw/src/<commit>, HEAD==pin and clean tree
 asserted, archive built on target in root-only /opt/deskgw/archives,
-extracted to root-owned /opt/deskgw/<commit12> + current symlink + bin/
-wrappers, hardened systemd unit, disk gate, and pinned ironrdp-agent
+extracted to root-owned /opt/deskgw/<commit12> (every run, no
+`creates:` skip; then `diff -r` against the checkout, excluding tests
+and __pycache__, must match — a hand-made/partial release dir is
+renamed aside, not deleted), the commit written to
+/opt/deskgw/<commit12>/RELEASE, current symlink + bin/ wrappers,
+hardened systemd unit, disk gate, and pinned ironrdp-agent
 installed to /opt/deskgw/ironrdp-agent (root:root 0755; see Host RDP).
 Idempotent, check-mode safe (clone/build/provision and the
 ironrdp-agent download/install skipped in check; an already-correct
 ironrdp-agent binary also skips the download on real re-runs).
 
-Arm: `sudo -u deskgw /opt/deskgw/current/bin/deskgwctl arm lr-write --minutes 480 --reason edits`
+Lease guard: before flipping wrappers/symlink/unit the role runs
+`deskgwctl status` as deskgw; an active lease fails the run (a restart
+would end it) unless `-e deskgw_force=true`. A failed status (fresh
+Pi, service down) continues. Arm: `sudo -u deskgw /opt/deskgw/current/bin/deskgwctl arm lr-write --minutes 480 --reason edits`
 Then: tailscale serve https to 127.0.0.1:58791, verify muse cannot read
 /var/lib/deskgw, reboot no-lease test. Disabled by default:
 deskgw_enabled in group_vars/monolith/vars.yml.
 
 ## Upgrade / rollback
-Upgrade: bump deskgw_repo_commit, re-run; new commit release dir, current
+Upgrade: bump deskgw_repo_commit in roles/deskgw/defaults/main.yml
+(the only pin), re-run; new commit release dir, current
 symlink flips, handler restarts, health check (401 unauth) verifies.
 Rollback: set deskgw_repo_commit back to the previous SHA and re-run
 (source/archive/release for it are retained); config/secrets unchanged.
@@ -79,8 +90,14 @@ Removal: disable service, remove unit,
 
 ## Host RDP (disabled by default, DESIGN-RDP)
 Release archive ships `deskgw` + `desklib`; role installs `python3-pil`;
-unit sets HOME/XDG_RUNTIME_DIR=/run/deskgw. Host stays off unless
-`deskgw_host_rdp_enabled: true` plus tailnet host, username, cert_sha256 and
+unit sets HOME/XDG_RUNTIME_DIR=/run/deskgw. `deskgw_host_rdp_manage`
+(default false) gates whether the role owns the host_rdp block in
+config.json at all: false leaves the live block byte-identical (the
+role prints "live host_rdp block left unchanged"), so a hand-edited
+enabled block survives routine runs. Only set it true once host,
+username, domain and cert pin all come from vault. Host stays off
+unless manage is true and `deskgw_host_rdp_enabled: true` plus tailnet
+host, username, cert_sha256 and
 binary_sha256 pins (role asserts them, the binary checksum, and that the
 password overlay pre-exists as a 0600 regular file owned by deskgw — it is
 never read). The role merges only connection parameters + overlay PATH into
@@ -98,5 +115,7 @@ deskgw_host_rdp_binary_sha256 defaults to the installed binary's pin.
 Still owner-side before any enable: U0 spike, Windows firewall Pi-only
 3389, tailnet ACL, and extending monolith nftables muse/muse2 egress
 drop to host:3389.
-Rollback: `deskgw_host_rdp_enabled: false`, re-run, revoke lease, remove
-overlay + firewall rule; Lightroom untouched.
+Rollback: `deskgw_host_rdp_manage: true` with
+`deskgw_host_rdp_enabled: false`, re-run (merges the disabled block),
+revoke lease, remove overlay + firewall rule; Lightroom untouched.
+With manage false a re-run changes nothing in config.json, by design.

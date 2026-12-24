@@ -2,13 +2,15 @@
 # Vault (group_vars/monolith/vault.yml) must hold:
 #   vault_deskgw_deploy_key   # read-only deploy key private half
 #   vault_deskgw_client_bearer
+# The source pin (deskgw_repo_url/deskgw_repo_commit) lives ONLY in
+# roles/deskgw/defaults/main.yml. Do not set it here: playbook vars:
+# outrank group_vars, so a pin here silently wins over every other
+# place an operator might bump it.
 - name: Manage deskgw Lightroom gateway
   hosts: monolith
   become: true
   vars:
     deskgw_enabled: true
-    deskgw_repo_url: "git@github.com:deepyeet/deskgw.git"
-    deskgw_repo_commit: "e70ac5770cd6b6961759f1d9b0c1a7f352101da7"
   roles:
     - role: deskgw
       tags: [deskgw]

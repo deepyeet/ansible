@@ -257,6 +257,10 @@
         creates: "{{ deskgw_archive_path }}"
       when: not ansible_check_mode
 
+    # No creates=: a marker file proves nothing about the rest of the
+    # release (partial extract, hand-made dir, missing desklib), and
+    # skipping extraction would never repair it. Extract every run,
+    # then prove the result matches the pinned checkout below.
     - name: Extract release
       ansible.builtin.unarchive:
         src: "{{ deskgw_archive_path }}"
@@ -265,9 +269,91 @@
         owner: root
         group: root
         mode: "u=rwX,go=rX"
-        creates: "{{ deskgw_release_dir }}/deskgw/__main__.py"
       when: not ansible_check_mode
       notify: Restart deskgw
+
+    - name: Diff extracted release against pinned checkout
+      ansible.builtin.command:
+        argv:
+          - diff
+          - -r
+          - --exclude=tests
+          - --exclude=__pycache__
+          - "{{ deskgw_src_dir }}/{{ deskgw_repo_subdir | dirname }}/{{ item }}"
+          - "{{ deskgw_release_dir }}/{{ item }}"
+      loop: [deskgw, desklib]
+      register: deskgw_release_diff
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Assert extracted release matches pinned checkout
+      ansible.builtin.assert:
+        that: deskgw_release_diff.results | selectattr('rc', 'ne', 0) | list | length == 0
+        fail_msg: >-
+          Extracted release in {{ deskgw_release_dir }} does not match the
+          pinned checkout {{ deskgw_repo_commit }}. Do not delete it:
+          rename {{ deskgw_release_dir }} aside (it may be a hand-made or
+          partial release) and re-run; if it still differs, rename
+          {{ deskgw_archive_path }} aside too and re-run to rebuild it.
+          Diff: {{ deskgw_release_diff.results | map(attribute='stdout') | join(' ') | truncate(2000) }}
+      when: not ansible_check_mode
+
+    - name: Record release commit in RELEASE
+      ansible.builtin.copy:
+        content: "{{ deskgw_repo_commit }}\n"
+        dest: "{{ deskgw_release_dir }}/RELEASE"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # Lease guard: flipping the symlink/wrappers/unit restarts the
+    # gateway (handler flush below), and a restart ends any active
+    # lease. Ask the running gateway first, as deskgw. A failed status
+    # (fresh Pi, service down, no current release yet) means there is
+    # no lease to protect, so continue; an active lease fails the run
+    # unless deskgw_force=true. Read-only, so it also runs in check
+    # mode as an early warning.
+    - name: Check for active leases before flipping release
+      ansible.builtin.command:
+        argv:
+          - "{{ deskgw_install_root }}/current/bin/deskgwctl"
+          - status
+      become: true
+      become_user: "{{ deskgw_user }}"
+      register: deskgw_lease_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Parse active leases from status
+      ansible.builtin.set_fact:
+        deskgw_active_leases: >-
+          {{ (((deskgw_lease_status.stdout | from_json).get('status') or {})
+              .get('leases') or {}).get('leases') or []
+             if deskgw_lease_status.rc == 0
+                and deskgw_lease_status.stdout is match('^\s*\{')
+             else [] }}
+
+    - name: Refuse to restart gateway under an active lease
+      ansible.builtin.assert:
+        that: deskgw_active_leases | length == 0 or deskgw_force | bool
+        fail_msg: >-
+          {{ deskgw_active_leases | length }} deskgw lease(s) active;
+          flipping the release would restart the gateway and end them.
+          Wait for expiry or revoke the lease, or re-run with
+          -e deskgw_force=true to restart anyway.
+      when: deskgw_active_leases | length > 0
+
+    - name: Warn that deskgw_force overrides active leases
+      ansible.builtin.debug:
+        msg: >-
+          deskgw_force=true: proceeding with
+          {{ deskgw_active_leases | length }} active lease(s); the
+          gateway restart will end them.
+      when:
+        - deskgw_active_leases | length > 0
+        - deskgw_force | bool
 
     - name: Bin wrappers
       ansible.builtin.template:
@@ -360,8 +446,15 @@
         path: "{{ deskgw_home }}/config.json"
       register: deskgw_config_after
 
-    # Host RDP config merge (disabled by default). Carries only connection
-    # parameters + overlay PATH; no password value is read or written.
+    # Host RDP config merge. Runs only when deskgw_host_rdp_manage is
+    # true; otherwise the live host_rdp block in config.json (possibly
+    # hand-edited, host control enabled) is left byte-identical.
+    # Carries only connection parameters + overlay PATH; no password
+    # value is read or written.
+    - name: Host RDP block not managed by this role
+      ansible.builtin.debug:
+        msg: "live host_rdp block left unchanged"
+      when: not (deskgw_host_rdp_manage | bool)
     - name: Validate host RDP vars when enabled
       ansible.builtin.assert:
         that:
@@ -370,14 +463,18 @@
           - deskgw_host_rdp_cert_sha256 is match('^[0-9a-f]{64}$')
           - deskgw_host_rdp_binary_sha256 is match('^[0-9a-f]{64}$')
         fail_msg: "Host RDP enabled but tailnet host/username/cert+binary pins missing."
-      when: deskgw_host_rdp_enabled | bool
+      when:
+        - deskgw_host_rdp_manage | bool
+        - deskgw_host_rdp_enabled | bool
 
     - name: Stat ironrdp-agent binary when host RDP enabled
       ansible.builtin.stat:
         path: "{{ deskgw_host_rdp_binary }}"
         checksum_algorithm: sha256
       register: deskgw_host_binary
-      when: deskgw_host_rdp_enabled | bool
+      when:
+        - deskgw_host_rdp_manage | bool
+        - deskgw_host_rdp_enabled | bool
     - name: Assert ironrdp-agent pin when host RDP enabled
       ansible.builtin.assert:
         that:
@@ -387,6 +484,7 @@
       # In check mode the install above is skipped, so a missing/wrong
       # binary there only predicts the install a real run would do.
       when:
+        - deskgw_host_rdp_manage | bool
         - deskgw_host_rdp_enabled | bool
         - not (ansible_check_mode and deskgw_ironrdp_needs_install | bool)
 
@@ -394,7 +492,9 @@
       ansible.builtin.stat:
         path: "{{ deskgw_host_rdp_password_file }}"
       register: deskgw_host_overlay
-      when: deskgw_host_rdp_enabled | bool
+      when:
+        - deskgw_host_rdp_manage | bool
+        - deskgw_host_rdp_enabled | bool
     - name: Assert password overlay shape when host RDP enabled
       ansible.builtin.assert:
         that:
@@ -404,7 +504,9 @@
           - deskgw_host_overlay.stat.mode == '0600'
           - deskgw_host_overlay.stat.pw_name == deskgw_user
         fail_msg: "Password overlay must pre-exist as 0600 regular file owned by deskgw."
-      when: deskgw_host_rdp_enabled | bool
+      when:
+        - deskgw_host_rdp_manage | bool
+        - deskgw_host_rdp_enabled | bool
 
     - name: Merge host_rdp block into config (stdin JSON, no secrets)
       ansible.builtin.command:
@@ -430,6 +532,7 @@
       register: deskgw_host_config
       changed_when: "'\"changed\": true' in deskgw_host_config.stdout"
       when:
+        - deskgw_host_rdp_manage | bool
         - deskgw_config_after.stat.exists
         - not ansible_check_mode
       notify: Restart deskgw
