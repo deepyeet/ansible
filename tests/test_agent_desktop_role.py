@@ -75,7 +75,7 @@ class AgentDesktopTests(unittest.TestCase):
             agent_desktop_server="xvnc")
         self.assertIn("/usr/bin/Xvnc :90", unit)
         self.assertIn("-rfbunixpath %t/agent-xserver/vnc.sock", unit)
-        self.assertNotIn("-rfbport", unit)
+        self.assertIn("-rfbport -1", unit)
 
     @unittest.skipUnless(
         __import__("importlib").util.find_spec("jinja2"),

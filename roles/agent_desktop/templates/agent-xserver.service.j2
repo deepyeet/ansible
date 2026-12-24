@@ -7,7 +7,7 @@ RuntimeDirectory=agent-xserver
 RuntimeDirectoryMode=0700
 {% if agent_desktop_server == 'xvnc' %}
 ExecStartPre=/usr/bin/sh -c 'umask 077; [ -s %t/agent-xserver/passwd ] || head -c 18 /dev/urandom | base64 | vncpasswd -f > %t/agent-xserver/passwd; xauth -f %t/agent-xserver/Xauthority add {{ agent_desktop_display }} . $(mcookie)'
-ExecStart=/usr/bin/Xvnc {{ agent_desktop_display }} -geometry {{ agent_desktop_width }}x{{ agent_desktop_height }} -depth 24 -dpi 96 -auth %t/agent-xserver/Xauthority -rfbauth %t/agent-xserver/passwd -rfbunixpath %t/agent-xserver/vnc.sock -rfbunixmode 0600 -AlwaysShared -SecurityTypes VncAuth -noreset
+ExecStart=/usr/bin/Xvnc {{ agent_desktop_display }} -geometry {{ agent_desktop_width }}x{{ agent_desktop_height }} -depth 24 -dpi 96 -auth %t/agent-xserver/Xauthority -rfbauth %t/agent-xserver/passwd -rfbport -1 -rfbunixpath %t/agent-xserver/vnc.sock -rfbunixmode 0600 -AlwaysShared -SecurityTypes VncAuth -noreset
 {% else %}
 ExecStartPre=/usr/bin/sh -c 'umask 077; xauth -f %t/agent-xserver/Xauthority add {{ agent_desktop_display }} . $(mcookie)'
 ExecStart=/usr/bin/Xvfb {{ agent_desktop_display }} -screen 0 {{ agent_desktop_width }}x{{ agent_desktop_height }}x24 -dpi 96 -auth %t/agent-xserver/Xauthority -nolisten tcp -noreset
