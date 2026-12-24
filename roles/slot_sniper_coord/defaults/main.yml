@@ -95,3 +95,13 @@ slot_sniper_coord_backup_enabled: true
 slot_sniper_coord_backup_hour: "3"
 slot_sniper_coord_backup_minute: "17"
 slot_sniper_coord_backup_retain_days: 14
+
+# Vault-managed coord/policy. Default off: hand-placed files are
+# left untouched. When true, the role copies the exact contents
+# from vault (vault_slot_sniper_coord_toml /
+# vault_slot_sniper_policy_toml, group_vars/monolith/vault.yml)
+# to config/coord.toml and config/policy.toml (root:gid 0640,
+# no_log, diff suppressed) and force-recreates the container on
+# change. Capture current Pi files into vault before enabling,
+# and re-capture after any ctl policy apply (see README drift).
+slot_sniper_coord_manage_config: false

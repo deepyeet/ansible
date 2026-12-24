@@ -111,6 +111,37 @@
         executable: python3
       changed_when: false
 
+    - name: Require vault config when managing config
+      ansible.builtin.assert:
+        that:
+          - vault_slot_sniper_coord_toml | default("") | length > 0
+          - vault_slot_sniper_policy_toml | default("") | length > 0
+        fail_msg: >-
+          slot_sniper_coord_manage_config is true but
+          vault_slot_sniper_coord_toml / vault_slot_sniper_policy_toml
+          are not set in vault. Capture the Pi files first.
+      no_log: true
+      when: slot_sniper_coord_manage_config
+
+    - name: Install vault-managed coord and policy
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ slot_sniper_coord_stack_dir }}/config/{{ item.name }}"
+        owner: root
+        group: "{{ slot_sniper_coord_gid }}"
+        mode: "0640"
+      loop:
+        - name: coord.toml
+          content: "{{ vault_slot_sniper_coord_toml }}"
+        - name: policy.toml
+          content: "{{ vault_slot_sniper_policy_toml }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: slot_sniper_config_managed
+      no_log: true
+      diff: false
+      when: slot_sniper_coord_manage_config
+
     - name: Check owner-placed config and policy exist
       ansible.builtin.stat:
         path: "{{ slot_sniper_coord_stack_dir }}/config/{{ item }}"
@@ -126,7 +157,7 @@
         fail_msg: >-
           {{ slot_sniper_coord_stack_dir }}/config/{{ item.item }} is
           missing. The role never templates principals or policy;
-          place both files by hand (see README.md for the shape).
+          place both files by hand or enable slot_sniper_coord_manage_config with vault contents (see README.md).
       loop: "{{ slot_sniper_config_files.results }}"
       loop_control:
         label: "{{ item.item }}"

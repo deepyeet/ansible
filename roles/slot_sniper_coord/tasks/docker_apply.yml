@@ -56,17 +56,15 @@
 
 - name: Start or recreate coordinator
   ansible.builtin.command:
-    argv:
-      - docker
-      - compose
-      - -f
-      - "{{ slot_sniper_coord_stack_dir }}/compose.yaml"
-      - up
-      - -d
-      - --no-deps
-      - --pull
-      - never
-      - coord
+    argv: >-
+      {{ ["docker", "compose", "-f",
+          slot_sniper_coord_stack_dir + "/compose.yaml",
+          "up", "-d", "--no-deps", "--pull", "never"]
+         + (["--force-recreate"]
+            if (slot_sniper_config_managed.changed | default(false)
+                or slot_sniper_compose_template.changed | default(false))
+            else [])
+         + ["coord"] }}
   changed_when: false
 
 - name: Wait for coordinator healthcheck to pass

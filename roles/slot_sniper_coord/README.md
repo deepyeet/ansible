@@ -30,8 +30,13 @@ the guard off is a no-op.
    deployed.
 4. Place `/srv/slot-sniper/config/coord.toml` and
    `policy.toml` by hand (shape below; files `0640`, group = the
-   container GID 10001 so the container can read them). The role
-   creates directories but never writes these files.
+   container GID 10001 so the container can read them), or capture
+   them into vault as `vault_slot_sniper_coord_toml` /
+   `vault_slot_sniper_policy_toml` and set
+   `slot_sniper_coord_manage_config: true`: the role then copies
+   the vault contents verbatim (no_log, diff suppressed) and
+   force-recreates the container when either file changes.
+   Default is off, leaving hand-placed files untouched.
 5. Set vars (group_vars/monolith or `-e`):
    `slot_sniper_coord_enabled: true`,
    `slot_sniper_coord_image_tag: <git short hash>`,
@@ -81,6 +86,12 @@ accounts = ["<bounded account>"]
 
 `policy.toml` is the bootstrap policy (later changes go through
 `ctl policy apply`); doctor audits both files before every start.
+
+**Policy drift:** with `slot_sniper_coord_manage_config: true`,
+vault is the source of truth for both files. A `ctl policy apply`
+(or hand edit) on the Pi that is not captured back into vault
+will be reverted on the next apply, and the container
+force-recreated. Capture first, then apply.
 
 ## Update / rollback
 
