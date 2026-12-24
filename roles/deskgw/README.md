@@ -53,22 +53,30 @@ rotate secrets.
 ## What it does
 deskgw system user nologin, state/run 0700, git+python3 ensured, source
 cloned root-only to /opt/deskgw/src/<commit>, HEAD==pin and clean tree
-asserted, archive built on target in root-only /opt/deskgw/archives,
-extracted to root-owned /opt/deskgw/<commit12> (every run, no
-`creates:` skip; then `diff -r` against the checkout, excluding tests
-and __pycache__, must match — a hand-made/partial release dir is
-renamed aside, not deleted), the commit written to
-/opt/deskgw/<commit12>/RELEASE, current symlink + bin/ wrappers,
-hardened systemd unit, disk gate, and pinned ironrdp-agent
+asserted. An existing /opt/deskgw/<commit12> release is diffed
+(`diff -r` against the checkout, excluding tests and __pycache__)
+*before* anything extracts over it: a mismatch — hand-made, partial,
+or hand-edited live release — fails the run untouched, and the
+operator renames it aside (never deletes it) and re-runs. A matching
+release is not re-extracted at all. Only a release dir with neither
+package present gets the archive built on target in root-only
+/opt/deskgw/archives and extracted into it, then diffed again against
+the checkout to prove the archive was faithful. Then the commit is
+written to /opt/deskgw/<commit12>/RELEASE, current symlink + bin/
+wrappers, hardened systemd unit, disk gate, and pinned ironrdp-agent
 installed to /opt/deskgw/ironrdp-agent (root:root 0755; see Host RDP).
-Idempotent, check-mode safe (clone/build/provision and the
-ironrdp-agent download/install skipped in check; an already-correct
-ironrdp-agent binary also skips the download on real re-runs).
+Idempotent: a same-pin re-run with everything already in place
+extracts nothing, downloads no ironrdp-agent (an already-correct
+binary skips it), changes no wrapper/symlink/unit, and therefore
+notifies no restart. Check-mode safe (clone/build/provision and the
+ironrdp-agent download/install skipped in check).
 
-Lease guard: before flipping wrappers/symlink/unit the role runs
-`deskgwctl status` as deskgw; an active lease fails the run (a restart
-would end it) unless `-e deskgw_force=true`. A failed status (fresh
-Pi, service down) continues. Arm: `sudo -u deskgw /opt/deskgw/current/bin/deskgwctl arm lr-write --minutes 480 --reason edits`
+Lease guard: before installing ironrdp-agent, extracting a release,
+or flipping wrappers/symlink/unit — every mutation that can notify a
+restart — the role runs `deskgwctl status` as deskgw; an active lease
+fails the run before anything is mutated (a restart would end it),
+even for a would-be no-op re-run, unless `-e deskgw_force=true`. A
+failed status (fresh Pi, service down) continues. Arm: `sudo -u deskgw /opt/deskgw/current/bin/deskgwctl arm lr-write --minutes 480 --reason edits`
 Then: tailscale serve https to 127.0.0.1:58791, verify muse cannot read
 /var/lib/deskgw, reboot no-lease test. Disabled by default:
 deskgw_enabled in group_vars/monolith/vars.yml.

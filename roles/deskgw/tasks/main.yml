@@ -82,13 +82,180 @@
         - "{{ deskgw_install_root }}/src"
         - "{{ deskgw_install_root }}/archives"
 
+    - name: Install vault deploy key root-only 0600
+      ansible.builtin.copy:
+        content: "{{ vault_deskgw_deploy_key }}\n"
+        dest: "{{ deskgw_repo_key_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+      when: (vault_deskgw_deploy_key | default('') | length) > 100
+      no_log: true
+
+    - name: Ensure git, python3 and Pillow (empty-Pi recreation)
+      # Pillow: gateway region crop / stale check / live-view transcode.
+      ansible.builtin.apt:
+        name: [git, python3, python3-pil]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      when: not ansible_check_mode
+
+    # Clone pinned source on target; no prebuilt artifact anywhere.
+    # Full clone (not shallow) so an arbitrary pinned commit resolves.
+    - name: Clone deskgw source at pinned commit
+      ansible.builtin.git:
+        repo: "{{ deskgw_repo_url }}"
+        dest: "{{ deskgw_src_dir }}"
+        version: "{{ deskgw_repo_commit }}"
+        key_file: "{{ deskgw_repo_key_file | default(omit, true) }}"
+        accept_hostkey: "{{ deskgw_repo_url is not match('^https://') }}"
+        update: false
+        force: false
+      when: not ansible_check_mode
+
+    - name: Verify checkout is exactly the pinned, clean commit
+      ansible.builtin.command:
+        argv: [git, -C, "{{ deskgw_src_dir }}", status, --porcelain]
+      register: deskgw_git_status
+      changed_when: false
+      when: not ansible_check_mode
+    - name: Verify HEAD
+      ansible.builtin.command:
+        argv: [git, -C, "{{ deskgw_src_dir }}", rev-parse, HEAD]
+      register: deskgw_git_head
+      changed_when: false
+      when: not ansible_check_mode
+    - name: Assert pinned clean checkout
+      ansible.builtin.assert:
+        that:
+          - deskgw_git_head.stdout == deskgw_repo_commit
+          - deskgw_git_status.stdout | length == 0
+        fail_msg: "Checkout is not the pinned clean commit; refusing to build."
+      when: not ansible_check_mode
+
+    # Pre-extract diff: an existing release (live, if current points
+    # at it, or hand-made/partial) is never extracted over. If either
+    # package dir exists, both must already match the pinned checkout
+    # exactly; a mismatch fails here, before any overwrite, and the
+    # operator renames the release aside (never deletes it) and
+    # re-runs. A matching release is left untouched and extraction is
+    # skipped below, so a same-pin re-run neither mutates the live
+    # release nor notifies a restart. Only a release with neither
+    # package dir (fresh, or a pin bump's new dir) is extracted into.
+    - name: Stat existing release packages
+      ansible.builtin.stat:
+        path: "{{ deskgw_release_dir }}/{{ item }}"
+      loop: [deskgw, desklib]
+      register: deskgw_existing_release
+      when: not ansible_check_mode
+
+    - name: Decide whether a release already exists
+      ansible.builtin.set_fact:
+        deskgw_release_present: >-
+          {{ deskgw_existing_release.results
+             | selectattr('stat.exists') | list | length > 0 }}
+      when: not ansible_check_mode
+
+    - name: Diff existing release against pinned checkout (pre-extract)
+      ansible.builtin.command:
+        argv:
+          - diff
+          - -r
+          - --exclude=tests
+          - --exclude=__pycache__
+          - "{{ deskgw_src_dir }}/{{ deskgw_repo_subdir | dirname }}/{{ item }}"
+          - "{{ deskgw_release_dir }}/{{ item }}"
+      loop: [deskgw, desklib]
+      register: deskgw_existing_release_diff
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode and deskgw_release_present | default(false) | bool
+
+    - name: Assert existing release matches pinned checkout before overwrite
+      ansible.builtin.assert:
+        that: >-
+          not (deskgw_release_present | bool)
+          or deskgw_existing_release_diff.results
+             | selectattr('rc', 'ne', 0) | list | length == 0
+        fail_msg: >-
+          Existing release in {{ deskgw_release_dir }} does not match the
+          pinned checkout {{ deskgw_repo_commit }}, and extraction would
+          overwrite it. Refusing to extract over it. Do not delete it:
+          rename {{ deskgw_release_dir }} aside (it may be the live,
+          hand-made or partial release) and re-run to extract fresh.
+          Diff: {{ deskgw_existing_release_diff.results
+          | map(attribute='stdout', default='') | join(' ') | truncate(1000) }}
+          {{ deskgw_existing_release_diff.results
+          | map(attribute='stderr', default='') | join(' ') | truncate(1000) }}
+      when: not ansible_check_mode
+
+    - name: Decide whether extraction is needed
+      ansible.builtin.set_fact:
+        deskgw_release_needs_extract: "{{ not (deskgw_release_present | bool) }}"
+      when: not ansible_check_mode
+
+    # Lease guard, before every gateway mutation below: installing
+    # ironrdp-agent, extracting a release, and flipping the
+    # symlink/wrappers/unit can each notify a restart (handler flush
+    # below), and a restart ends any active lease. So ask the running
+    # gateway first, as deskgw, before any of them run -- not after
+    # the binary/release on disk has already been replaced. The guard
+    # is unconditional (it cannot prove later templates will not
+    # change), so even a would-be no-op re-run refuses under a lease.
+    # A failed status (fresh Pi, service down, no current release yet)
+    # means there is no lease to protect, so continue; an active lease
+    # fails the run unless deskgw_force=true. Read-only, so it also
+    # runs in check mode as an early warning.
+    - name: Check for active leases before any gateway mutation
+      ansible.builtin.command:
+        argv:
+          - "{{ deskgw_install_root }}/current/bin/deskgwctl"
+          - status
+      become: true
+      become_user: "{{ deskgw_user }}"
+      register: deskgw_lease_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Parse active leases from status
+      ansible.builtin.set_fact:
+        deskgw_active_leases: >-
+          {{ (((deskgw_lease_status.stdout | from_json).get('status') or {})
+              .get('leases') or {}).get('leases') or []
+             if deskgw_lease_status.rc == 0
+                and deskgw_lease_status.stdout is match('^\s*\{')
+             else [] }}
+
+    - name: Refuse to restart gateway under an active lease
+      ansible.builtin.assert:
+        that: deskgw_active_leases | length == 0 or deskgw_force | bool
+        fail_msg: >-
+          {{ deskgw_active_leases | length }} deskgw lease(s) active;
+          this run may replace ironrdp-agent or the release and restart
+          the gateway, ending them. Nothing has been mutated yet.
+          Wait for expiry or revoke the lease, or re-run with
+          -e deskgw_force=true to restart anyway.
+      when: deskgw_active_leases | length > 0
+
+    - name: Warn that deskgw_force overrides active leases
+      ansible.builtin.debug:
+        msg: >-
+          deskgw_force=true: proceeding with
+          {{ deskgw_active_leases | length }} active lease(s); the
+          gateway restart will end them.
+      when:
+        - deskgw_active_leases | length > 0
+        - deskgw_force | bool
+
     # ironrdp-agent: pinned upstream arm64 release, installed root-owned
     # whether or not host RDP is enabled yet (never executed while it is
     # disabled), so enabling host RDP later needs no manual binary step.
     # Stat first: a binary already matching pin+owner+mode skips the
     # download entirely (idempotent, offline-safe re-runs). The whole
     # download/extract/copy chain is skipped in check mode, like the
-    # clone/build chain below: get_url would otherwise download for real
+    # clone/build chain: get_url would otherwise download for real
     # and fail on a fresh target whose staging dirs only exist as
     # check-mode predictions.
     - name: Stat installed ironrdp-agent
@@ -179,60 +346,9 @@
         fail_msg: "Installed ironrdp-agent does not match the pinned binary sha256/root/0755; refusing to continue."
       when: not ansible_check_mode
 
-    - name: Install vault deploy key root-only 0600
-      ansible.builtin.copy:
-        content: "{{ vault_deskgw_deploy_key }}\n"
-        dest: "{{ deskgw_repo_key_file }}"
-        owner: root
-        group: root
-        mode: "0600"
-      when: (vault_deskgw_deploy_key | default('') | length) > 100
-      no_log: true
-
-    - name: Ensure git, python3 and Pillow (empty-Pi recreation)
-      # Pillow: gateway region crop / stale check / live-view transcode.
-      ansible.builtin.apt:
-        name: [git, python3, python3-pil]
-        state: present
-        update_cache: true
-        cache_valid_time: 3600
-      when: not ansible_check_mode
-
-    # Clone pinned source on target; no prebuilt artifact anywhere.
-    # Full clone (not shallow) so an arbitrary pinned commit resolves.
-    - name: Clone deskgw source at pinned commit
-      ansible.builtin.git:
-        repo: "{{ deskgw_repo_url }}"
-        dest: "{{ deskgw_src_dir }}"
-        version: "{{ deskgw_repo_commit }}"
-        key_file: "{{ deskgw_repo_key_file | default(omit, true) }}"
-        accept_hostkey: "{{ deskgw_repo_url is not match('^https://') }}"
-        update: false
-        force: false
-      when: not ansible_check_mode
-
-    - name: Verify checkout is exactly the pinned, clean commit
-      ansible.builtin.command:
-        argv: [git, -C, "{{ deskgw_src_dir }}", status, --porcelain]
-      register: deskgw_git_status
-      changed_when: false
-      when: not ansible_check_mode
-    - name: Verify HEAD
-      ansible.builtin.command:
-        argv: [git, -C, "{{ deskgw_src_dir }}", rev-parse, HEAD]
-      register: deskgw_git_head
-      changed_when: false
-      when: not ansible_check_mode
-    - name: Assert pinned clean checkout
-      ansible.builtin.assert:
-        that:
-          - deskgw_git_head.stdout == deskgw_repo_commit
-          - deskgw_git_status.stdout | length == 0
-        fail_msg: "Checkout is not the pinned clean commit; refusing to build."
-      when: not ansible_check_mode
-
     # Build archive on target from verified source (package .py only,
-    # reproducible tar). creates= makes re-runs idempotent per commit.
+    # reproducible tar), only when extraction will actually run.
+    # creates= makes re-runs idempotent per commit.
     - name: Build release archive from source
       ansible.builtin.command:
         argv:
@@ -255,12 +371,14 @@
           - deskgw
           - desklib
         creates: "{{ deskgw_archive_path }}"
-      when: not ansible_check_mode
+      when: not ansible_check_mode and deskgw_release_needs_extract | default(true) | bool
 
-    # No creates=: a marker file proves nothing about the rest of the
-    # release (partial extract, hand-made dir, missing desklib), and
-    # skipping extraction would never repair it. Extract every run,
-    # then prove the result matches the pinned checkout below.
+    # Extract only into a release dir with neither package present
+    # (pre-extract diff above): an existing matching release is left
+    # byte-untouched, so this notify -- and the restart -- fires only
+    # when a release is actually installed, never on a same-pin
+    # re-run. No creates=: absence of both packages, proven by the
+    # stat/diff above, is the condition, not a marker file.
     - name: Extract release
       ansible.builtin.unarchive:
         src: "{{ deskgw_archive_path }}"
@@ -269,7 +387,7 @@
         owner: root
         group: root
         mode: "u=rwX,go=rX"
-      when: not ansible_check_mode
+      when: not ansible_check_mode and deskgw_release_needs_extract | default(true) | bool
       notify: Restart deskgw
 
     - name: Diff extracted release against pinned checkout
@@ -292,11 +410,14 @@
         that: deskgw_release_diff.results | selectattr('rc', 'ne', 0) | list | length == 0
         fail_msg: >-
           Extracted release in {{ deskgw_release_dir }} does not match the
-          pinned checkout {{ deskgw_repo_commit }}. Do not delete it:
-          rename {{ deskgw_release_dir }} aside (it may be a hand-made or
-          partial release) and re-run; if it still differs, rename
-          {{ deskgw_archive_path }} aside too and re-run to rebuild it.
-          Diff: {{ deskgw_release_diff.results | map(attribute='stdout') | join(' ') | truncate(2000) }}
+          pinned checkout {{ deskgw_repo_commit }} (the archive it came
+          from is stale or corrupt). Do not delete either: rename
+          {{ deskgw_release_dir }} and {{ deskgw_archive_path }} aside
+          and re-run to rebuild the archive and extract fresh.
+          Diff: {{ deskgw_release_diff.results
+          | map(attribute='stdout') | join(' ') | truncate(1000) }}
+          {{ deskgw_release_diff.results
+          | map(attribute='stderr') | join(' ') | truncate(1000) }}
       when: not ansible_check_mode
 
     - name: Record release commit in RELEASE
@@ -306,54 +427,6 @@
         owner: root
         group: root
         mode: "0644"
-
-    # Lease guard: flipping the symlink/wrappers/unit restarts the
-    # gateway (handler flush below), and a restart ends any active
-    # lease. Ask the running gateway first, as deskgw. A failed status
-    # (fresh Pi, service down, no current release yet) means there is
-    # no lease to protect, so continue; an active lease fails the run
-    # unless deskgw_force=true. Read-only, so it also runs in check
-    # mode as an early warning.
-    - name: Check for active leases before flipping release
-      ansible.builtin.command:
-        argv:
-          - "{{ deskgw_install_root }}/current/bin/deskgwctl"
-          - status
-      become: true
-      become_user: "{{ deskgw_user }}"
-      register: deskgw_lease_status
-      changed_when: false
-      failed_when: false
-      check_mode: false
-
-    - name: Parse active leases from status
-      ansible.builtin.set_fact:
-        deskgw_active_leases: >-
-          {{ (((deskgw_lease_status.stdout | from_json).get('status') or {})
-              .get('leases') or {}).get('leases') or []
-             if deskgw_lease_status.rc == 0
-                and deskgw_lease_status.stdout is match('^\s*\{')
-             else [] }}
-
-    - name: Refuse to restart gateway under an active lease
-      ansible.builtin.assert:
-        that: deskgw_active_leases | length == 0 or deskgw_force | bool
-        fail_msg: >-
-          {{ deskgw_active_leases | length }} deskgw lease(s) active;
-          flipping the release would restart the gateway and end them.
-          Wait for expiry or revoke the lease, or re-run with
-          -e deskgw_force=true to restart anyway.
-      when: deskgw_active_leases | length > 0
-
-    - name: Warn that deskgw_force overrides active leases
-      ansible.builtin.debug:
-        msg: >-
-          deskgw_force=true: proceeding with
-          {{ deskgw_active_leases | length }} active lease(s); the
-          gateway restart will end them.
-      when:
-        - deskgw_active_leases | length > 0
-        - deskgw_force | bool
 
     - name: Bin wrappers
       ansible.builtin.template:

@@ -109,27 +109,86 @@ class DeskgwRoleTests(unittest.TestCase):
             writers, ["Merge host_rdp block into config (stdin JSON, no secrets)"]
         )
 
-    def test_extract_has_no_creates_and_release_is_diffed(self):
-        extract = task_named(self.tasks, "Extract release")
-        self.assertNotIn("creates", extract["ansible.builtin.unarchive"])
+    def test_existing_release_diffed_before_extract_and_never_overwritten(self):
+        # Pre-extract diff: an existing release is compared against the
+        # checkout before extraction can overwrite it; a mismatch fails
+        # with rename-aside instructions, a match skips extraction (and
+        # its restart notify) entirely.
+        stat = task_named(self.tasks, "Stat existing release packages")
+        self.assertEqual(stat["loop"], ["deskgw", "desklib"])
 
-        diff = task_named(self.tasks, "Diff extracted release against pinned checkout")
-        argv = diff["ansible.builtin.command"]["argv"]
+        present = task_named(self.tasks, "Decide whether a release already exists")
+        self.assertIn("stat.exists",
+                      present["ansible.builtin.set_fact"]["deskgw_release_present"])
+
+        pre = task_named(
+            self.tasks, "Diff existing release against pinned checkout (pre-extract)")
+        argv = pre["ansible.builtin.command"]["argv"]
         self.assertEqual(argv[:2], ["diff", "-r"])
         self.assertIn("--exclude=tests", argv)
         self.assertIn("--exclude=__pycache__", argv)
+        self.assertEqual(pre["loop"], ["deskgw", "desklib"])
+        self.assertFalse(pre["failed_when"])
+        self.assertIn("deskgw_release_present", pre["when"])
+
+        check = task_named(
+            self.tasks,
+            "Assert existing release matches pinned checkout before overwrite")
+        fail_msg = check["ansible.builtin.assert"]["fail_msg"]
+        # Renamed aside, never deleted, never extracted over; diff
+        # errors (missing package dir) land on stderr, so both streams
+        # must be in the message.
+        self.assertIn("rename", fail_msg)
+        self.assertIn("Do not delete", fail_msg)
+        self.assertIn("Refusing to extract over it", fail_msg)
+        self.assertIn("attribute='stdout'", fail_msg)
+        self.assertIn("attribute='stderr'", fail_msg)
+
+        decide = task_named(self.tasks, "Decide whether extraction is needed")
+        self.assertIn("not (deskgw_release_present",
+                      decide["ansible.builtin.set_fact"]["deskgw_release_needs_extract"])
+
+        extract = task_named(self.tasks, "Extract release")
+        self.assertNotIn("creates", extract["ansible.builtin.unarchive"])
+        # Conditional: only a release with neither package present is
+        # extracted into, so the restart notify cannot fire on a
+        # same-pin re-run.
+        self.assertIn("deskgw_release_needs_extract", extract["when"])
+        self.assertEqual(extract["notify"], "Restart deskgw")
+        build = task_named(self.tasks, "Build release archive from source")
+        self.assertIn("deskgw_release_needs_extract", build["when"])
+
+        diff = task_named(self.tasks, "Diff extracted release against pinned checkout")
         self.assertEqual(diff["loop"], ["deskgw", "desklib"])
         self.assertFalse(diff["failed_when"])
+        post = task_named(self.tasks, "Assert extracted release matches pinned checkout")
+        post_msg = post["ansible.builtin.assert"]["fail_msg"]
+        self.assertIn("rename", post_msg)
+        self.assertIn("Do not delete", post_msg)
+        self.assertIn("attribute='stdout'", post_msg)
+        self.assertIn("attribute='stderr'", post_msg)
 
-        check = task_named(self.tasks, "Assert extracted release matches pinned checkout")
-        # A hand-made/partial release is renamed aside, never deleted.
-        self.assertIn("rename", check["ansible.builtin.assert"]["fail_msg"])
-        self.assertIn("Do not delete", check["ansible.builtin.assert"]["fail_msg"])
+        order = [
+            "Assert pinned clean checkout",
+            "Stat existing release packages",
+            "Diff existing release against pinned checkout (pre-extract)",
+            "Assert existing release matches pinned checkout before overwrite",
+            "Decide whether extraction is needed",
+            "Extract release",
+            "Diff extracted release against pinned checkout",
+            "Assert extracted release matches pinned checkout",
+            "Bin wrappers",
+        ]
+        indices = [self.names.index(name) for name in order]
+        self.assertEqual(indices, sorted(indices), order)
 
-        self.assertLess(self.names.index("Extract release"),
-                        self.names.index("Diff extracted release against pinned checkout"))
-        self.assertLess(self.names.index("Assert extracted release matches pinned checkout"),
-                        self.names.index("Bin wrappers"))
+    def test_readme_describes_idempotent_rerun(self):
+        readme = read("roles/deskgw/README.md")
+        self.assertIn("not re-extracted", readme)
+        self.assertIn("notifies no restart", readme)
+        self.assertIn("before installing ironrdp-agent", readme)
+        self.assertNotIn("extracted to root-owned /opt/deskgw/<commit12> (every run",
+                         readme)
 
     def test_release_file_records_commit(self):
         record = task_named(self.tasks, "Record release commit in RELEASE")
@@ -139,8 +198,9 @@ class DeskgwRoleTests(unittest.TestCase):
         self.assertLess(self.names.index("Extract release"),
                         self.names.index("Record release commit in RELEASE"))
 
-    def test_lease_guard_runs_before_release_flip(self):
-        status = task_named(self.tasks, "Check for active leases before flipping release")
+    def test_lease_guard_runs_before_any_gateway_mutation(self):
+        status = task_named(
+            self.tasks, "Check for active leases before any gateway mutation")
         argv = status["ansible.builtin.command"]["argv"]
         self.assertEqual(argv[-1], "status")
         self.assertTrue(argv[0].endswith("/current/bin/deskgwctl"))
@@ -160,11 +220,26 @@ class DeskgwRoleTests(unittest.TestCase):
         self.assertIn("deskgw_active_leases", str(guard["ansible.builtin.assert"]))
 
         guard_at = self.names.index("Refuse to restart gateway under an active lease")
-        for later in ("Bin wrappers", "Current symlink to commit release",
+        # Before every mutation that can notify a restart: the
+        # ironrdp-agent install/replace, release extraction, and the
+        # wrappers/symlink/unit flip -- not merely before the flip,
+        # by which time the binary and release were already replaced.
+        for later in ("Install pinned ironrdp-agent",
+                      "Install ironrdp-agent binary root 0755",
+                      "Build release archive from source",
+                      "Extract release",
+                      "Bin wrappers", "Current symlink to commit release",
                       "Systemd unit (hardened)"):
             self.assertLess(guard_at, self.names.index(later), later)
         self.assertLess(
-            self.names.index("Check for active leases before flipping release"),
+            self.names.index("Check for active leases before any gateway mutation"),
+            guard_at,
+        )
+        # The pre-extract diff is read-only and runs before the guard,
+        # so a mismatched existing release fails before either.
+        self.assertLess(
+            self.names.index(
+                "Assert existing release matches pinned checkout before overwrite"),
             guard_at,
         )
 

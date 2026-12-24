@@ -47,9 +47,10 @@ deskgw_provision: true
 # Only flip it once every value below comes from vault (U0b).
 deskgw_host_rdp_manage: false
 deskgw_host_rdp_enabled: false
-# Lease guard: a run refuses to flip the release symlink/wrappers/unit
-# (and so restart the gateway) while a lease is active, because a
-# restart ends the lease. Override per run only: -e deskgw_force=true.
+# Lease guard: checked before ironrdp-agent install, release
+# extraction, and the symlink/wrappers/unit flip; a run refuses all of
+# them (any can notify a restart, and a restart ends the lease) while
+# a lease is active. Override per run only: -e deskgw_force=true.
 deskgw_force: false
 deskgw_host_rdp_host: ""            # juju-pc tailnet FQDN (*.ts.net) or tailnet IP
 deskgw_host_rdp_port: 3389
