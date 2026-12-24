@@ -1,0 +1,15 @@
+---
+# Example only; owner copies role into deepyeet/ansible (roles/deskgw)
+# and playbook into playbooks/deskgw.yml, applies via PR.
+# Vault (group_vars/monolith/vault.yml) must hold:
+#   vault_deskgw_deploy_key   # read-only deploy key private half
+#   vault_deskgw_client_bearer
+- name: Manage deskgw Lightroom gateway
+  hosts: monolith
+  vars:
+    deskgw_enabled: true
+    deskgw_repo_url: "git@github.com:deepyeet/deskgw.git"
+    deskgw_repo_commit: "f9e7a84c5a0cbed0d48592bdfed894a98a8f32af"
+  roles:
+    - role: deskgw
+      tags: [deskgw]
