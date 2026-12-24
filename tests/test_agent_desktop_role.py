@@ -13,7 +13,7 @@ CTX = {"agent_desktop_user": "muse", "agent_desktop_display": ":90",
 
 def render(rel, **over):
     import jinja2
-    env = jinja2.Environment(keep_trailing_newline=True)
+    env = jinja2.Environment(keep_trailing_newline=True, trim_blocks=True)
     return env.from_string((ROOT / rel).read_text()).render(
         **{**CTX, **over})
 
@@ -29,7 +29,10 @@ class AgentDesktopTests(unittest.TestCase):
             (ROOT / "group_vars/muse_vm/vars.yml").read_text())
         inst = gv["remote_mcp_instances"][0]
         self.assertEqual(inst["hardening"], "dev")
-        self.assertEqual(len(inst["disabled_tools"]), 6)
+        self.assertEqual(inst["disabled_tools"],
+                         ["gpu_status", "docker_ps", "docker_logs",
+                          "docker_inspect", "docker_control",
+                          "docker_stats"])
         self.assertTrue(inst["desktop_socket"].endswith(
             "/deskgw/desktop.sock"))
         self.assertFalse(inst["legacy_migration"])
@@ -38,7 +41,7 @@ class AgentDesktopTests(unittest.TestCase):
     def test_inventory_host(self):
         inv = yaml.safe_load((ROOT / "inventory.yml").read_text())
         host = inv["all"]["hosts"]["muse_vm"]
-        self.assertEqual(host["ansible_user"], "muse")
+        self.assertEqual(host["ansible_user"], "root")
         self.assertIn("muse_vm", inv["all"]["children"])
 
     def test_tasks_shared_release_and_restart_scope(self):
@@ -71,8 +74,8 @@ class AgentDesktopTests(unittest.TestCase):
             "roles/agent_desktop/templates/agent-xserver.service.j2",
             agent_desktop_server="xvnc")
         self.assertIn("/usr/bin/Xvnc :90", unit)
-        self.assertIn("-rfbport 5990", unit)
-        self.assertIn("-interface 127.0.0.1", unit)
+        self.assertIn("-rfbunixpath %t/agent-xserver/vnc.sock", unit)
+        self.assertNotIn("-rfbport", unit)
 
     @unittest.skipUnless(
         __import__("importlib").util.find_spec("jinja2"),

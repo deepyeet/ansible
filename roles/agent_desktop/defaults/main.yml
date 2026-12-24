@@ -19,3 +19,4 @@ agent_desktop_packages:
   - fonts-noto-cjk
   - fonts-noto-color-emoji
   - curl
+agent_desktop_deskgw_commit: ""  # required, set in group_vars

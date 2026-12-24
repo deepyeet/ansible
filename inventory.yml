@@ -38,7 +38,9 @@ all:
     # Export tunnel_proxy before running plays against it.
     muse_vm:
       ansible_host: muse-vm
-      ansible_user: muse
+      # root via Tailscale SSH (M3): muse must NOT have sudo, else
+      # dev-hardening MCP exec is root.
+      ansible_user: root
       ansible_python_interpreter: /usr/bin/python3
       ansible_ssh_private_key_file: /home/hatch/.ssh/id_ed25519
       ansible_ssh_common_args: >-

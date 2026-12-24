@@ -5,6 +5,9 @@
 #   vault_deskgw_deploy_key           deskgw clone key (shared)
 #   vault_remote_mcp_deploy_key       remote-mcp clone key (shared)
 agent_desktop_user: muse
+# VM pins (B2): Pi role-default pins do not move.
+agent_desktop_deskgw_commit: "182343f4864fc664ddea3b73ae84ae37d9cb6222"
+remote_mcp_repo_commit: "6eb268b68b7756069202e12ed16d0e6563493606"
 remote_mcp_instances:
   - user: muse
     hostname: juju-muse
@@ -18,7 +21,7 @@ remote_mcp_instances:
       - docker_ps
       - docker_logs
       - docker_inspect
-      - docker_images
+      - docker_control
       - docker_stats
     desktop_socket: "/run/user/1000/deskgw/desktop.sock"
     environment:

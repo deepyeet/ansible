@@ -56,7 +56,7 @@ VM_INSTANCE = {
 
 def render(rel, instance, **extra):
     import jinja2
-    env = jinja2.Environment(keep_trailing_newline=True)
+    env = jinja2.Environment(keep_trailing_newline=True, trim_blocks=True)
     env.filters["to_json"] = __import__("json").dumps
     env.globals["lookup"] = lambda kind, var: "a" * 64
     template = env.from_string((ROOT / rel).read_text())

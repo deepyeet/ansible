@@ -10,6 +10,7 @@
       - agent_desktop_display is match('^:[0-9]+$')
       - agent_desktop_width | int >= 320
       - agent_desktop_height | int >= 240
+      - agent_desktop_deskgw_commit is match('^[0-9a-f]{40}$')
 - name: Resolve desktop user uid
   ansible.builtin.command: {argv: [id, -u, "{{ agent_desktop_user }}"]}
   register: agent_desktop_uid_cmd
@@ -18,6 +19,10 @@
 - name: Record desktop uid
   ansible.builtin.set_fact:
     agent_desktop_uid: "{{ agent_desktop_uid_cmd.stdout | trim }}"
+- name: Assert uid 1000 (socket/env paths in group_vars assume it)
+  ansible.builtin.assert:
+    that: agent_desktop_uid | int == 1000
+    fail_msg: "muse uid is {{ agent_desktop_uid }}, group_vars/muse_vm paths assume 1000; fix paths first"
 - name: Desktop packages
   ansible.builtin.apt:
     name: "{{ agent_desktop_packages + (['tigervnc-standalone-server'] if agent_desktop_server == 'xvnc' else []) }}"
@@ -39,14 +44,20 @@
   ansible.builtin.include_role:
     name: deskgw
     tasks_from: release_check
+  vars:
+    deskgw_repo_commit: "{{ agent_desktop_deskgw_commit }}"
 - name: deskgw release install (shared)
   ansible.builtin.include_role:
     name: deskgw
     tasks_from: release_install
+  vars:
+    deskgw_repo_commit: "{{ agent_desktop_deskgw_commit }}"
 - name: deskgw release activate (shared)
   ansible.builtin.include_role:
     name: deskgw
     tasks_from: release_activate
+  vars:
+    deskgw_repo_commit: "{{ agent_desktop_deskgw_commit }}"
 - name: User unit directory
   ansible.builtin.file:
     path: "/home/{{ agent_desktop_user }}/.config/systemd/user"
@@ -95,24 +106,6 @@
     owner: root
     group: root
     mode: "0644"
-- name: xfconf defaults (no compositor, no screensaver/lock, no power mgmt)
-  ansible.builtin.shell: |
-    set -eu
-    export DISPLAY={{ agent_desktop_display }}
-    export XAUTHORITY="/run/user/{{ agent_desktop_uid }}/agent-xserver/Xauthority"
-    if ! xdpyinfo >/dev/null 2>&1; then echo no-display; exit 0; fi
-    xfconf-query -c xfwm4 -p /general/use_compositing -s false 2>/dev/null || \
-      xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false
-    xfconf-query -c xfce4-screensaver -p /saver/enabled -s false 2>/dev/null || \
-      xfconf-query -c xfce4-screensaver -p /saver/enabled -n -t bool -s false || true
-    xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -s false 2>/dev/null || \
-      xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -n -t bool -s false || true
-    echo applied
-  become: true
-  become_user: "{{ agent_desktop_user }}"
-  register: agent_xfconf
-  changed_when: false
-  when: not ansible_check_mode
 - name: Daemon reload (user)
   ansible.builtin.command: {argv: [systemctl, --user, daemon-reload]}
   become: true
@@ -126,6 +119,25 @@
   become: true
   become_user: "{{ agent_desktop_user }}"
   environment: {XDG_RUNTIME_DIR: "/run/user/{{ agent_desktop_uid }}"}
+  changed_when: false
+  when: not ansible_check_mode
+- name: xfconf defaults (no compositor, no screensaver/lock, no power mgmt)
+  ansible.builtin.shell: |
+    set -eu
+    export DISPLAY={{ agent_desktop_display }}
+    export XAUTHORITY="/run/user/{{ agent_desktop_uid }}/agent-xserver/Xauthority"
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/{{ agent_desktop_uid }}/bus"
+    if ! xdpyinfo >/dev/null 2>&1; then echo no-display; exit 0; fi
+    xfconf-query -c xfwm4 -p /general/use_compositing -s false 2>/dev/null || \
+      xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false
+    xfconf-query -c xfce4-screensaver -p /saver/enabled -s false 2>/dev/null || \
+      xfconf-query -c xfce4-screensaver -p /saver/enabled -n -t bool -s false || true
+    xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -s false 2>/dev/null || \
+      xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -n -t bool -s false || true
+    echo applied
+  become: true
+  become_user: "{{ agent_desktop_user }}"
+  register: agent_xfconf
   changed_when: false
   when: not ansible_check_mode
 - name: Restart deskgw-desktop on release change only

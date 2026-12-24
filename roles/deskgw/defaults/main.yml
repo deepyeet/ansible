@@ -15,7 +15,7 @@ deskgw_install_root: /opt/deskgw
 deskgw_repo_url: "git@github.com:deepyeet/deskgw.git"
 # THE pin: the only place it is set. Not in the playbook vars: (those
 # outrank group_vars and would silently shadow a bump anywhere else).
-deskgw_repo_commit: "182343f4864fc664ddea3b73ae84ae37d9cb6222"
+deskgw_repo_commit: "b3cf528949373dd242bc2761967eacd258512e47"
 deskgw_repo_subdir: "connector/deskgw"
 # Private repo: read-only deploy key private half lives in vault as
 # vault_deskgw_deploy_key; role installs it root-only 0600 at this path
