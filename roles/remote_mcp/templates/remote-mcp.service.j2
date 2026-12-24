@@ -1,0 +1,20 @@
+[Unit]
+Description=remote-mcp (native MCP tools as user {{ remote_mcp_user }}, tsnet node)
+[Service]
+Type=simple
+ExecStart={{ remote_mcp_binary }} --hostname {{ remote_mcp_hostname }} --tags {{ remote_mcp_tags }}
+Restart=on-failure
+RestartSec=5
+StartLimitIntervalSec=300
+StartLimitBurst=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=%h -/mnt/expansion/muse
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+UMask=0077
+[Install]
+WantedBy=default.target

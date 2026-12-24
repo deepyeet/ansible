@@ -1,0 +1,9 @@
+---
+- name: Manage remote-mcp on Pi
+  hosts: monolith
+  become: true
+  vars:
+    remote_mcp_enabled: true
+  roles:
+    - role: remote_mcp
+      tags: [remote_mcp]

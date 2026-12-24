@@ -30,8 +30,13 @@ the guard off is a no-op.
    deployed.
 4. Place `/srv/slot-sniper/config/coord.toml` and
    `policy.toml` by hand (shape below; files `0640`, group = the
-   container GID 10001 so the container can read them). The role
-   creates directories but never writes these files.
+   container GID 10001 so the container can read them), or capture
+   them into vault as `vault_slot_sniper_coord_toml` /
+   `vault_slot_sniper_policy_toml` and set
+   `slot_sniper_coord_manage_config: true`: the role then copies
+   the vault contents verbatim (no_log, diff suppressed) and
+   force-recreates the container when either file changes.
+   Default is off, leaving hand-placed files untouched.
 5. Set vars (group_vars/monolith or `-e`):
    `slot_sniper_coord_enabled: true`,
    `slot_sniper_coord_image_tag: <git short hash>`,
@@ -82,6 +87,12 @@ accounts = ["<bounded account>"]
 `policy.toml` is the bootstrap policy (later changes go through
 `ctl policy apply`); doctor audits both files before every start.
 
+**Policy drift:** with `slot_sniper_coord_manage_config: true`,
+vault is the source of truth for both files. A `ctl policy apply`
+(or hand edit) on the Pi that is not captured back into vault
+will be reverted on the next apply, and the container
+force-recreated. Capture first, then apply.
+
 ## Update / rollback
 
 Bump `slot_sniper_coord_image_tag` to the new git short hash, update
@@ -99,3 +110,5 @@ not delete anything. Full removal, owner-run on the Pi:
 `state/` dir still needs a manual `rm -rf` decision), remove the
 backup cron entry, revert the ansible merge, and delete the
 `ss-coord` node + tag grants in the Tailscale console.
+
+Source/seccomp recreation: role clones pinned slot_sniper_coord_repo_commit from deepyeet/slot-sniper-go via vault deploy key to /srv/slot-sniper/src; seccomp base vendored files/seccomp/default.json sha256 01536f1d1df938ae611eba20d6349e0de7a99b6ecdee1549427a0b01b8301e28 (Docker 29.1.3). Config vault-managed by default.

@@ -19,6 +19,7 @@
           - slot_sniper_coord_image_tag | length > 0
           - slot_sniper_coord_image_tag != 'latest'
           - slot_sniper_coord_image_tag != '0.0.0-prep'
+          - slot_sniper_coord_image_tag == slot_sniper_coord_repo_commit[:7]
         fail_msg: >-
           Set slot_sniper_coord_image_tag to the slot-sniper-go git
           short hash being deployed (rollback = previous hash).
@@ -38,21 +39,34 @@
         argv: [docker, compose, version]
       changed_when: false
       check_mode: false
+      when: not ansible_check_mode
 
-    - name: Check owner-placed source checkout exists
-      ansible.builtin.stat:
-        path: "{{ slot_sniper_coord_source_dir }}/Dockerfile"
-      register: slot_sniper_source_dockerfile
-
-    - name: Refuse to build without owner-placed source
+    - name: Validate source pin and vault deploy key
       ansible.builtin.assert:
         that:
-          - slot_sniper_source_dockerfile.stat.exists
-        fail_msg: >-
-          No Dockerfile at {{ slot_sniper_coord_source_dir }}. Place
-          the slot-sniper-go source there (owner side) before
-          enabling; the role never builds from the agent's copy.
-
+          - slot_sniper_coord_repo_commit is match('^[0-9a-f]{40}$')
+          - vault_slot_sniper_deploy_key | default("") | length > 100
+        fail_msg: "Set slot_sniper_coord_repo_commit (40-char) and vault deploy key."
+    - name: Stack dir for deploy key
+      ansible.builtin.file: {path: "{{ slot_sniper_coord_stack_dir }}", state: directory, owner: root, group: root, mode: '0700'}
+    - name: Install vault deploy key
+      ansible.builtin.copy:
+        content: "{{ vault_slot_sniper_deploy_key }}"
+        dest: "{{ slot_sniper_coord_repo_key_file }}"
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+      when: not ansible_check_mode
+    - name: Clone pinned source
+      ansible.builtin.git:
+        repo: "{{ slot_sniper_coord_repo_url }}"
+        dest: "{{ slot_sniper_coord_source_dir }}"
+        version: "{{ slot_sniper_coord_repo_commit }}"
+        key_file: "{{ slot_sniper_coord_repo_key_file }}"
+        accept_hostkey: true
+        force: true
+      when: not ansible_check_mode
     - name: Ensure stack directory exists (root-owned, nothing under any home)
       ansible.builtin.file:
         path: "{{ slot_sniper_coord_stack_dir }}"
@@ -84,24 +98,13 @@
         - tsnet
         - backups
 
-    - name: Check base Docker seccomp profile is placed
-      ansible.builtin.stat:
-        path: "{{ slot_sniper_coord_seccomp_base }}"
-      register: slot_sniper_seccomp_base
-
-    - name: Refuse to start without the base seccomp profile
-      ansible.builtin.assert:
-        that:
-          - slot_sniper_seccomp_base.stat.exists
-        fail_msg: >-
-          {{ slot_sniper_coord_seccomp_base }} is missing. Place
-          Docker's default seccomp profile matching the Pi's engine
-          version there (moby/profiles seccomp/default.json at the
-          matching tag). Without the derived adjtimex allow, the
-          coordinator's clock-sync check gets EPERM and every lease
-          claim fails closed; CAP_SYS_TIME is not an acceptable
-          substitute.
-
+    - name: Install vendored Docker seccomp base (engine 29.1.3)
+      ansible.builtin.copy:
+        src: seccomp/default.json
+        dest: "{{ slot_sniper_coord_seccomp_base }}"
+        owner: root
+        group: root
+        mode: '0644'
     - name: Derive seccomp profile (default + adjtimex allow)
       ansible.builtin.script:
         cmd: >-
@@ -110,6 +113,37 @@
           {{ slot_sniper_coord_stack_dir }}/seccomp.json
         executable: python3
       changed_when: false
+
+    - name: Require vault config when managing config
+      ansible.builtin.assert:
+        that:
+          - vault_slot_sniper_coord_toml | default("") | length > 0
+          - vault_slot_sniper_policy_toml | default("") | length > 0
+        fail_msg: >-
+          slot_sniper_coord_manage_config is true but
+          vault_slot_sniper_coord_toml / vault_slot_sniper_policy_toml
+          are not set in vault. Capture the Pi files first.
+      no_log: true
+      when: slot_sniper_coord_manage_config
+
+    - name: Install vault-managed coord and policy
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ slot_sniper_coord_stack_dir }}/config/{{ item.name }}"
+        owner: root
+        group: "{{ slot_sniper_coord_gid }}"
+        mode: "0640"
+      loop:
+        - name: coord.toml
+          content: "{{ vault_slot_sniper_coord_toml }}"
+        - name: policy.toml
+          content: "{{ vault_slot_sniper_policy_toml }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: slot_sniper_config_managed
+      no_log: true
+      diff: false
+      when: slot_sniper_coord_manage_config
 
     - name: Check owner-placed config and policy exist
       ansible.builtin.stat:
@@ -126,10 +160,11 @@
         fail_msg: >-
           {{ slot_sniper_coord_stack_dir }}/config/{{ item.item }} is
           missing. The role never templates principals or policy;
-          place both files by hand (see README.md for the shape).
+          place both files by hand or enable slot_sniper_coord_manage_config with vault contents (see README.md).
       loop: "{{ slot_sniper_config_files.results }}"
       loop_control:
         label: "{{ item.item }}"
+      when: not ansible_check_mode
 
     - name: Check one-time enrollment env file when enrolling
       ansible.builtin.stat:
