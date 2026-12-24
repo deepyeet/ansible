@@ -78,36 +78,6 @@ $ANSIBLE_VAULT;1.1;AES256
 31386165613835626436323034393237356335666434623264356633646661636538373036373634
 66313963376539393164623266653936656538303037313031376330373034346335393639653631
 363061643334666530366464613734663335
-usage: ansible-vault [-h] [--version] [-v]
-                     {create,decrypt,edit,view,encrypt,encrypt_string,rekey}
-                     ...
-
-encryption/decryption utility for Ansible data files
-
-positional arguments:
-  {create,decrypt,edit,view,encrypt,encrypt_string,rekey}
-    create              Create new vault encrypted file
-    decrypt             Decrypt vault encrypted file
-    edit                Edit vault encrypted file
-    view                View vault encrypted file
-    encrypt             Encrypt YAML file
-    encrypt_string      Encrypt a string
-    rekey               Re-key a vault encrypted file
-
-options:
-  --version             show program's version number, config file location,
-                        configured module search path, module location,
-                        executable location and exit
-  -h, --help            show this help message and exit
-  -v, --verbose         Causes Ansible to print more debug messages. Adding
-                        multiple -v will increase the verbosity, the builtin
-                        plugins currently evaluate up to -vvvvvv. A reasonable
-                        level to start is -vvv, connection debugging might
-                        require -vvvv. This argument may be specified multiple
-                        times.
-
-See 'ansible-vault <command> --help' for more information on a specific
-command.
 vault_deskgw_deploy_key: !vault |
           $ANSIBLE_VAULT;1.1;AES256
           34313531656231373831396463333561353136636632616565653463303166623132356262616262
