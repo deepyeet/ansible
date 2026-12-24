@@ -1,0 +1,131 @@
+---
+- name: remote-mcp disabled
+  ansible.builtin.debug: {msg: "remote_mcp_enabled is false"}
+  when: not (remote_mcp_enabled | bool)
+- name: Deploy remote-mcp
+  when: remote_mcp_enabled | bool
+  block:
+    - name: Validate inputs
+      ansible.builtin.assert:
+        that:
+          - remote_mcp_repo_commit is match('^[0-9a-f]{40}$')
+          - vault_remote_mcp_deploy_key | default('') | length > 100
+          - vault_remote_mcp_token_sha256 | default('') is match('^[0-9a-f]{64}$')
+        fail_msg: "Set pinned commit and vault deploy key + token hash (hash only)."
+    - name: Ensure muse user
+      ansible.builtin.user: {name: "{{ remote_mcp_user }}", shell: /bin/bash, create_home: true}
+    - name: Enable linger
+      ansible.builtin.command: {argv: [loginctl, enable-linger, "{{ remote_mcp_user }}"]}
+      changed_when: false
+      when: not ansible_check_mode
+    - name: Install dirs root-only
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      loop: [/opt/remote-mcp, /opt/remote-mcp/src]
+    - name: Install vault deploy key
+      ansible.builtin.copy:
+        content: "{{ vault_remote_mcp_deploy_key }}"
+        dest: "{{ remote_mcp_repo_key_file }}"
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+      when: not ansible_check_mode
+    - name: Ensure git and go
+      ansible.builtin.apt:
+        name: [git, golang-go]
+        state: present
+        update_cache: false
+    - name: Clone pinned source
+      ansible.builtin.git:
+        repo: "{{ remote_mcp_repo_url }}"
+        dest: "/opt/remote-mcp/src/{{ remote_mcp_repo_commit }}"
+        version: "{{ remote_mcp_repo_commit }}"
+        key_file: "{{ remote_mcp_repo_key_file }}"
+        accept_hostkey: true
+        force: true
+      when: not ansible_check_mode
+    - name: Build binary
+      ansible.builtin.command:
+        argv: [go, build, -trimpath, -ldflags=-s -w, -o, /opt/remote-mcp/remote-mcp.new, ./cmd/remote-mcp]
+        chdir: "/opt/remote-mcp/src/{{ remote_mcp_repo_commit }}"
+      environment: {CGO_ENABLED: "0", GOFLAGS: -mod=mod, GOPATH: /opt/remote-mcp/gopath, GOCACHE: /opt/remote-mcp/gocache}
+      changed_when: true
+      when: not ansible_check_mode
+    - name: Install binary
+      ansible.builtin.copy:
+        src: /opt/remote-mcp/remote-mcp.new
+        dest: "{{ remote_mcp_binary }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0755'
+      notify: Restart remote-mcp user service
+      when: not ansible_check_mode
+    - name: Compat symlink old binary path (live units/scripts)
+      ansible.builtin.file:
+        src: "{{ remote_mcp_binary }}"
+        dest: /usr/local/bin/pi-muse-mcp
+        state: link
+        force: true
+      when: not ansible_check_mode
+    - name: Migrate old config/state dirs (preserves tsnet enrollment)
+      ansible.builtin.shell: |
+        for d in .config .local/state; do
+          old="/home/{{ remote_mcp_user }}/$d/pi-muse-mcp"
+          new="/home/{{ remote_mcp_user }}/$d/remote-mcp"
+          if [ -d "$old" ] && [ ! -e "$new" ]; then mv "$old" "$new"; echo migrated; fi
+        done
+      register: remote_mcp_migrate
+      changed_when: "'migrated' in remote_mcp_migrate.stdout"
+      when: not ansible_check_mode
+    - name: Config and state dirs
+      ansible.builtin.file:
+        path: "/home/{{ remote_mcp_user }}/{{ item }}"
+        state: directory
+        owner: "{{ remote_mcp_user }}"
+        group: "{{ remote_mcp_user }}"
+        mode: '0700'
+      loop: [.config/remote-mcp, .local/state/remote-mcp, .config/systemd/user]
+    - name: Config hash only
+      ansible.builtin.template:
+        src: config.json.j2
+        dest: "/home/{{ remote_mcp_user }}/.config/remote-mcp/config.json"
+        owner: "{{ remote_mcp_user }}"
+        group: "{{ remote_mcp_user }}"
+        mode: '0600'
+      no_log: true
+      notify: Restart remote-mcp user service
+    - name: User unit
+      ansible.builtin.template:
+        src: remote-mcp.service.j2
+        dest: "/home/{{ remote_mcp_user }}/.config/systemd/user/remote-mcp.service"
+        owner: "{{ remote_mcp_user }}"
+        group: "{{ remote_mcp_user }}"
+        mode: '0644'
+      notify: Restart remote-mcp user service
+    - name: Remove old user unit
+      ansible.builtin.file:
+        path: "/home/{{ remote_mcp_user }}/.config/systemd/user/pi-muse-mcp.service"
+        state: absent
+      when: not ansible_check_mode
+    - name: Enable user service
+      ansible.builtin.command:
+        argv: [systemctl, --user, daemon-reload]
+      become: true
+      become_user: "{{ remote_mcp_user }}"
+      environment: {XDG_RUNTIME_DIR: "/run/user/{{ remote_mcp_uid | default(1001) }}"}
+      changed_when: false
+      when: not ansible_check_mode
+    - name: Start user service
+      ansible.builtin.command:
+        argv: [systemctl, --user, enable, --now, remote-mcp]
+      become: true
+      become_user: "{{ remote_mcp_user }}"
+      environment: {XDG_RUNTIME_DIR: "/run/user/{{ remote_mcp_uid | default(1001) }}"}
+      changed_when: false
+      when: not ansible_check_mode

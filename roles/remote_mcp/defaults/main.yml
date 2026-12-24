@@ -1,0 +1,12 @@
+---
+remote_mcp_enabled: false
+remote_mcp_user: muse
+remote_mcp_repo_url: "git@github.com:deepyeet/remote-mcp.git"
+remote_mcp_repo_commit: "ada4f2b690e879154d970ee9b1898a5b0eeffa98"
+remote_mcp_repo_key_file: "/opt/remote-mcp/deploy_key"
+remote_mcp_binary: "/usr/local/bin/remote-mcp"
+remote_mcp_hostname: "pi-muse"
+remote_mcp_tags: "tag:pi-muse"
+remote_mcp_allowed_callers: ["node:muse.tail1d4696.ts.net"]
+# vault_remote_mcp_deploy_key: PEM, vault only
+# vault_remote_mcp_token_sha256: 64-hex hash only, never token

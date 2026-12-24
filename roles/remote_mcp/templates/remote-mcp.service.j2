@@ -1,8 +1,8 @@
 [Unit]
-Description=pi-muse-mcp (native MCP tools as user {{ pi_muse_mcp_user }}, tsnet node)
+Description=remote-mcp (native MCP tools as user {{ remote_mcp_user }}, tsnet node)
 [Service]
 Type=simple
-ExecStart={{ pi_muse_mcp_binary }} --hostname {{ pi_muse_mcp_hostname }} --tags {{ pi_muse_mcp_tags }}
+ExecStart={{ remote_mcp_binary }} --hostname {{ remote_mcp_hostname }} --tags {{ remote_mcp_tags }}
 Restart=on-failure
 RestartSec=5
 StartLimitIntervalSec=300
