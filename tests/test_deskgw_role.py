@@ -12,8 +12,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-PIN = "4782591d4af6b0908ec0e266e03e1d32a27e9c39"
-OLD_PIN = "e70ac5770cd6b6961759f1d9b0c1a7f352101da7"
+PIN = "b3cf528949373dd242bc2761967eacd258512e47"
+OLD_PIN = "4782591d4af6b0908ec0e266e03e1d32a27e9c39"
 
 
 def read(rel_path):
@@ -242,6 +242,71 @@ class DeskgwRoleTests(unittest.TestCase):
                 "Assert existing release matches pinned checkout before overwrite"),
             guard_at,
         )
+
+    def test_cryptography_apt_and_owner_defaults_disabled(self):
+        apt = task_named(
+            self.tasks,
+            "Ensure git, python3, Pillow and cryptography (empty-Pi recreation)")
+        self.assertIn("python3-cryptography",
+                      apt["ansible.builtin.apt"]["name"])
+        self.assertIn("python3-pil", apt["ansible.builtin.apt"]["name"])
+        self.assertIs(self.defaults["deskgw_owner_enabled"], False)
+        self.assertEqual(self.defaults["deskgw_owner_origin"], "")
+        self.assertEqual(self.defaults["deskgw_owner_rp_id"], "")
+        self.assertEqual(self.defaults["deskgw_owner_port"], 58792)
+        self.assertNotIn("deskgw_owner_token_sha256", self.defaults)
+        merge = task_named(
+            self.tasks,
+            "Merge host_rdp block into config (stdin JSON, no secrets)")
+        stdin = merge["ansible.builtin.command"]["stdin"]
+        self.assertIn("'owner':", stdin)
+        self.assertIn("deskgw_owner_enabled", stdin)
+        self.assertNotIn("owner_token_sha256", stdin)
+        validate = task_named(
+            self.tasks, "Validate owner page prerequisites when enabled")
+        self.assertIn("deskgw_owner_enabled | bool",
+                      when_clauses(validate))
+
+    def test_tailscale_serve_8443_idempotent_after_health(self):
+        self.assertEqual(
+            self.defaults["deskgw_tailscale_serve_https_port"], 8443)
+        self.assertEqual(
+            self.defaults["deskgw_tailscale_serve_target"],
+            "http://127.0.0.1:58791")
+        status = task_named(self.tasks, "Read tailscale serve status")
+        self.assertEqual(status["ansible.builtin.command"]["argv"],
+                         ["tailscale", "serve", "status", "--json"])
+        self.assertFalse(status["changed_when"])
+        serve = task_named(
+            self.tasks, "Configure tailscale serve for agent API")
+        argv = serve["ansible.builtin.command"]["argv"]
+        self.assertEqual(argv[:3], ["tailscale", "serve", "--bg"])
+        # Only when the existing entry is not already correct.
+        self.assertIn("not (deskgw_serve_ok | bool)",
+                      when_clauses(serve))
+        order = ["Health check", "Read tailscale serve status",
+                 "Configure tailscale serve for agent API",
+                 "Assert tailscale serve entry is correct",
+                 "Host selfcheck"]
+        indices = [self.names.index(name) for name in order]
+        self.assertEqual(indices, sorted(indices), order)
+
+    def test_selfcheck_after_health(self):
+        check = task_named(self.tasks, "Host selfcheck")
+        argv = check["ansible.builtin.command"]["argv"]
+        self.assertTrue(argv[0].endswith("/current/bin/deskgw"))
+        self.assertEqual(argv[1], "selfcheck")
+        self.assertEqual(check["become_user"], "{{ deskgw_user }}")
+        self.assertFalse(check["changed_when"])
+        self.assertFalse(check["failed_when"])
+        guard = task_named(
+            self.tasks,
+            "Assert host selfcheck passes (or host intentionally disabled)")
+        expr = str(guard["ansible.builtin.assert"])
+        self.assertIn("HOST_DISABLED", expr)
+        self.assertIn("deskgw_selfcheck.rc == 0", expr)
+        self.assertLess(self.names.index("Health check"),
+                        self.names.index("Host selfcheck"))
 
 
 if __name__ == "__main__":

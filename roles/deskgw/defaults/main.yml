@@ -15,7 +15,7 @@ deskgw_install_root: /opt/deskgw
 deskgw_repo_url: "git@github.com:deepyeet/deskgw.git"
 # THE pin: the only place it is set. Not in the playbook vars: (those
 # outrank group_vars and would silently shadow a bump anywhere else).
-deskgw_repo_commit: "4782591d4af6b0908ec0e266e03e1d32a27e9c39"
+deskgw_repo_commit: "b3cf528949373dd242bc2761967eacd258512e47"
 deskgw_repo_subdir: "connector/deskgw"
 # Private repo: read-only deploy key private half lives in vault as
 # vault_deskgw_deploy_key; role installs it root-only 0600 at this path
@@ -29,6 +29,11 @@ deskgw_min_free_gb: 2
 deskgw_service_enabled: true
 deskgw_service_state: started
 deskgw_health_url: "http://127.0.0.1:58791/v1/session/status"  # expect 401 unauth
+# Agent API exposure: tailscale serve HTTPS 8443 -> loopback gateway.
+# The role owns this serve entry (idempotent: status checked first,
+# serve only run when the entry is missing/wrong, then re-asserted).
+deskgw_tailscale_serve_https_port: 8443
+deskgw_tailscale_serve_target: "http://127.0.0.1:58791"
 # vault_deskgw_client_bearer: ""  # vault; if set provision via stdin no_log
 # If empty, provisioning is MANUAL and service is not started by role.
 deskgw_provision: true
@@ -76,6 +81,18 @@ deskgw_host_rdp_password_file: "/var/lib/deskgw/host-rdp-password"  # overlay pa
 deskgw_host_rdp_width: 1600
 deskgw_host_rdp_height: 1000
 deskgw_host_rdp_lease_max_minutes: 60
-# Owner live-view/STOP auth stub: SHA256 hex of owner token, "" = disabled.
-# Passkey is the recommended final mechanism (DESIGN-RDP s8).
-deskgw_owner_token_sha256: ""
+# Owner passkey page (U11): DISABLED by default. Separate loopback
+# listener (deskgw_owner_port, default 58792) served as tailscale
+# serve 8444, phone-only by tailnet policy (never the PC); enroll via
+# `deskgwctl owner-enroll`. Enabling requires deskgw_host_rdp_manage
+# and deskgw_host_rdp_enabled (the daemon refuses to start with the
+# owner page enabled but host RDP disabled), the exact https origin,
+# and rp_id equal to the origin hostname. Only the public passkey
+# credential is stored, at deskgw_owner_credential_file (0600). The
+# pre-U11 deskgw_owner_token_sha256 var is gone; the gateway drops
+# that config key on merge and never honours it.
+deskgw_owner_enabled: false
+deskgw_owner_origin: ""             # e.g. https://<pi>.<tailnet>.ts.net:8444
+deskgw_owner_rp_id: ""              # must equal the origin hostname
+deskgw_owner_port: 58792
+deskgw_owner_credential_file: "/var/lib/deskgw/owner-passkey.json"

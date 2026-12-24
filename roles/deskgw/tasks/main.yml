@@ -21,6 +21,11 @@
           - deskgw_ironrdp_agent_archive_sha256 is match('^[0-9a-f]{64}$')
           - deskgw_ironrdp_agent_binary_sha256 is match('^[0-9a-f]{64}$')
           - deskgw_host_rdp_binary is match('^/[^\s]+/ironrdp-agent$')
+          - deskgw_tailscale_serve_https_port | int >= 1
+          - deskgw_tailscale_serve_https_port | int <= 65535
+          - deskgw_tailscale_serve_target is match('^http://127\.0\.0\.1:[0-9]+$')
+          - deskgw_owner_port | int >= 1
+          - deskgw_owner_port | int <= 65535
         fail_msg: "Set deskgw_repo_url/repo_commit (40-char pin)/repo_subdir/relay_url, vault_deskgw_deploy_key for SSH clone, and the ironrdp-agent version/url/sha256 pins."
 
     - name: Release dir is pinned commit (immutable per source)
@@ -92,10 +97,12 @@
       when: (vault_deskgw_deploy_key | default('') | length) > 100
       no_log: true
 
-    - name: Ensure git, python3 and Pillow (empty-Pi recreation)
+    - name: Ensure git, python3, Pillow and cryptography (empty-Pi recreation)
       # Pillow: gateway region crop / stale check / live-view transcode.
+      # cryptography: ES256 passkey verification for the owner page
+      # (fail-closed without it; no pure-Python fallback).
       ansible.builtin.apt:
-        name: [git, python3, python3-pil]
+        name: [git, python3, python3-pil, python3-cryptography]
         state: present
         update_cache: true
         cache_valid_time: 3600
@@ -581,6 +588,26 @@
         - deskgw_host_rdp_manage | bool
         - deskgw_host_rdp_enabled | bool
 
+    # Owner page vars ride the same merge as host_rdp, so they are
+    # only applied when deskgw_host_rdp_manage is true; enabling the
+    # owner page without manage (or without host RDP, which the
+    # daemon refuses at startup) is a misconfiguration, not a no-op.
+    - name: Validate owner page prerequisites when enabled
+      ansible.builtin.assert:
+        that:
+          - deskgw_host_rdp_manage | bool
+          - deskgw_host_rdp_enabled | bool
+          - deskgw_owner_origin is match('^https://[A-Za-z0-9.-]+\.ts\.net:[0-9]+$')
+          - deskgw_owner_rp_id is match('^[A-Za-z0-9.-]+\.ts\.net$')
+          - deskgw_owner_origin == 'https://' ~ deskgw_owner_rp_id ~ ':8444'
+          - deskgw_owner_credential_file is match('^/[^\s]+$')
+        fail_msg: >-
+          Owner page enabled but prerequisites missing: needs
+          deskgw_host_rdp_manage + deskgw_host_rdp_enabled, exact
+          https origin https://<rp_id>:8444, and an absolute
+          credential_file path.
+      when: deskgw_owner_enabled | bool
+
     - name: Merge host_rdp block into config (stdin JSON, no secrets)
       ansible.builtin.command:
         argv:
@@ -599,7 +626,12 @@
           'password_file': deskgw_host_rdp_password_file,
           'width': deskgw_host_rdp_width, 'height': deskgw_host_rdp_height,
           'lease_max_minutes': deskgw_host_rdp_lease_max_minutes},
-          'owner_token_sha256': (deskgw_owner_token_sha256 or none)} | to_json }}
+          'owner': ({'enabled': true,
+          'origin': deskgw_owner_origin, 'rp_id': deskgw_owner_rp_id,
+          'port': deskgw_owner_port | int,
+          'credential_file': deskgw_owner_credential_file}
+          if deskgw_owner_enabled | bool else {'enabled': false})}
+          | to_json }}
       become: true
       become_user: "{{ deskgw_user }}"
       register: deskgw_host_config
@@ -635,3 +667,146 @@
       when:
         - not ansible_check_mode
         - deskgw_config_after.stat.exists or (deskgw_provision_out is defined and deskgw_provision_out.changed | default(false))
+
+    # Tailscale serve: the role owns the agent API exposure
+    # (https 8443 -> loopback gateway). Idempotent: read the serve
+    # config first and only run `tailscale serve` when the entry is
+    # missing or points elsewhere, then re-read and assert it, so a
+    # same-state re-run reports no change. The owner page serve
+    # entry (8444, phone-only) is NOT managed here.
+    - name: Read tailscale serve status
+      ansible.builtin.command:
+        argv: [tailscale, serve, status, --json]
+      register: deskgw_serve_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: deskgw_config_after.stat.exists or (deskgw_provision_out is defined and deskgw_provision_out.changed | default(false))
+
+    - name: Decide whether tailscale serve entry is already correct
+      ansible.builtin.set_fact:
+        deskgw_serve_ok: >-
+          {{ deskgw_serve_status.rc == 0
+             and deskgw_serve_status.stdout is match('^\s*\{')
+             and (((deskgw_serve_status.stdout | from_json).get('TCP') or {})
+                  .get(deskgw_tailscale_serve_https_port | string, {})
+                  .get('HTTPS', false) | bool)
+             and deskgw_tailscale_serve_target in
+                 (((deskgw_serve_status.stdout | from_json).get('Web') or {})
+                  | dict2items
+                  | selectattr('key', 'match',
+                      '.*:' ~ (deskgw_tailscale_serve_https_port | string) ~ '$')
+                  | map(attribute='value.Handlers', default={})
+                  | map('dict2items') | flatten
+                  | map(attribute='value.Proxy', default='') | list) }}
+      when: deskgw_serve_status is defined and deskgw_serve_status.rc is defined
+
+    - name: Tailscale serve entry would be configured in check mode
+      ansible.builtin.debug:
+        msg: >-
+          Check mode: would run tailscale serve --bg
+          --https={{ deskgw_tailscale_serve_https_port }}
+          {{ deskgw_tailscale_serve_target }}
+      when:
+        - ansible_check_mode
+        - deskgw_serve_ok is defined
+        - not (deskgw_serve_ok | bool)
+
+    - name: Configure tailscale serve for agent API
+      ansible.builtin.command:
+        argv:
+          - tailscale
+          - serve
+          - --bg
+          - "--https={{ deskgw_tailscale_serve_https_port }}"
+          - "{{ deskgw_tailscale_serve_target }}"
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - deskgw_serve_ok is defined
+        - not (deskgw_serve_ok | bool)
+
+    - name: Re-read tailscale serve status
+      ansible.builtin.command:
+        argv: [tailscale, serve, status, --json]
+      register: deskgw_serve_status_after
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when:
+        - not ansible_check_mode
+        - deskgw_config_after.stat.exists or (deskgw_provision_out is defined and deskgw_provision_out.changed | default(false))
+
+    - name: Assert tailscale serve entry is correct
+      ansible.builtin.assert:
+        that:
+          - deskgw_serve_status_after.rc == 0
+          - deskgw_serve_status_after.stdout is match('^\s*\{')
+          - ((deskgw_serve_status_after.stdout | from_json).get('TCP') or {}).get(deskgw_tailscale_serve_https_port | string, {}).get('HTTPS', false) | bool
+          - >-
+            deskgw_tailscale_serve_target in
+            (((deskgw_serve_status_after.stdout | from_json).get('Web') or {})
+             | dict2items
+             | selectattr('key', 'match',
+                 '.*:' ~ (deskgw_tailscale_serve_https_port | string) ~ '$')
+             | map(attribute='value.Handlers', default={})
+             | map('dict2items') | flatten
+             | map(attribute='value.Proxy', default='') | list)
+        fail_msg: >-
+          tailscale serve https {{ deskgw_tailscale_serve_https_port }}
+          does not proxy to {{ deskgw_tailscale_serve_target }} after
+          configuring it; check `tailscale serve status` on the Pi.
+      when:
+        - not ansible_check_mode
+        - deskgw_serve_status_after is defined
+        - deskgw_serve_status_after.rc is defined
+
+    # Host self-check after the health check: proves desklib,
+    # Pillow, the ironrdp-agent binary pin, the password-file shape
+    # and the runtime dir against the live config, as deskgw. A
+    # solely HOST_DISABLED result is the intentional disabled state
+    # (unless this role was told to manage+enable host RDP, in which
+    # case disabled means the merge did not take) and passes; any
+    # other failed check fails the run.
+    - name: Host selfcheck
+      ansible.builtin.command:
+        argv:
+          - "{{ deskgw_install_root }}/current/bin/deskgw"
+          - selfcheck
+          - --config
+          - "{{ deskgw_home }}/config.json"
+      become: true
+      become_user: "{{ deskgw_user }}"
+      register: deskgw_selfcheck
+      changed_when: false
+      failed_when: false
+      when:
+        - not ansible_check_mode
+        - deskgw_config_after.stat.exists or (deskgw_provision_out is defined and deskgw_provision_out.changed | default(false))
+
+    - name: Parse host selfcheck
+      ansible.builtin.set_fact:
+        deskgw_selfcheck_checks: >-
+          {{ deskgw_selfcheck.stdout | from_json
+             if deskgw_selfcheck.stdout is match('^\s*\[') else [] }}
+      when: deskgw_selfcheck is defined and deskgw_selfcheck.rc is defined
+
+    - name: Show host selfcheck result
+      ansible.builtin.debug:
+        msg: "deskgw selfcheck: {{ deskgw_selfcheck_checks | to_json }}"
+      when: deskgw_selfcheck_checks is defined
+
+    - name: Assert host selfcheck passes (or host intentionally disabled)
+      ansible.builtin.assert:
+        that: >-
+          deskgw_selfcheck.rc == 0
+          or (deskgw_selfcheck_checks ==
+              [{'name': 'host_config', 'ok': false,
+                'reason': 'HOST_DISABLED'}]
+              and not (deskgw_host_rdp_manage | bool
+                       and deskgw_host_rdp_enabled | bool))
+        fail_msg: >-
+          deskgw selfcheck failed (rc={{ deskgw_selfcheck.rc }}):
+          {{ deskgw_selfcheck_checks | to_json }}
+          {{ deskgw_selfcheck.stderr | default('') | truncate(500) }}
+      when: deskgw_selfcheck is defined and deskgw_selfcheck.rc is defined

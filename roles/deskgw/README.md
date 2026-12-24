@@ -77,8 +77,15 @@ restart — the role runs `deskgwctl status` as deskgw; an active lease
 fails the run before anything is mutated (a restart would end it),
 even for a would-be no-op re-run, unless `-e deskgw_force=true`. A
 failed status (fresh Pi, service down) continues. Arm: `sudo -u deskgw /opt/deskgw/current/bin/deskgwctl arm lr-write --minutes 480 --reason edits`
-Then: tailscale serve https to 127.0.0.1:58791, verify muse cannot read
-/var/lib/deskgw, reboot no-lease test. Disabled by default:
+The role also owns the agent API tailscale serve entry (https 8443 ->
+127.0.0.1:58791, `deskgw_tailscale_serve_https_port`/`_target`):
+serve status is read first, `tailscale serve --bg` runs only when the
+entry is missing/wrong, and the entry is re-asserted after, so re-runs
+report no change. After the health check (401 unauth) the role runs
+`deskgw selfcheck` as deskgw against the live config and fails on any
+failed check except a sole HOST_DISABLED (intentionally disabled host;
+not accepted when manage+enable were requested). Verify muse cannot
+read /var/lib/deskgw, reboot no-lease test. Disabled by default:
 deskgw_enabled in group_vars/monolith/vars.yml.
 
 ## Upgrade / rollback
@@ -97,7 +104,9 @@ Removal: disable service, remove unit,
 /opt/deskgw, /var/lib/deskgw, deskgw user.
 
 ## Host RDP (disabled by default, DESIGN-RDP)
-Release archive ships `deskgw` + `desklib`; role installs `python3-pil`;
+Release archive ships `deskgw` + `desklib`; role installs `python3-pil`
+and `python3-cryptography` (ES256 passkey verification, fail-closed
+without it);
 unit sets HOME/XDG_RUNTIME_DIR=/run/deskgw. `deskgw_host_rdp_manage`
 (default false) gates whether the role owns the host_rdp block in
 config.json at all: false leaves the live block byte-identical (the
@@ -110,9 +119,15 @@ binary_sha256 pins (role asserts them, the binary checksum, and that the
 password overlay pre-exists as a 0600 regular file owned by deskgw — it is
 never read). The role merges only connection parameters + overlay PATH into
 config.json via `deskgw host-config` (stdin JSON); no password value ever
-passes through Ansible, the repo, or config. Owner live-view/STOP stub needs
-`deskgw_owner_token_sha256` (hash only; passkey is the recommended final
-mechanism). The ironrdp-agent binary is no longer an owner-side step:
+passes through Ansible, the repo, or config. Owner passkey page (U11)
+is disabled by default (`deskgw_owner_enabled: false`); enabling needs
+manage+host enabled, exact `deskgw_owner_origin`
+(https://<rp_id>:8444) and matching `deskgw_owner_rp_id`, listens on
+loopback `deskgw_owner_port` (58792) only, and must be served as
+tailscale serve 8444 with a phone-only tailnet policy (never the PC;
+that serve entry is not managed by this role), then enrolled via
+`deskgwctl owner-enroll`. The pre-U11 `deskgw_owner_token_sha256` var
+is gone. The ironrdp-agent binary is no longer an owner-side step:
 whenever the role is enabled it installs the pinned upstream release
 (defaults: deskgw_ironrdp_agent_version 0.2.0, linux-arm64 archive from
 github.com/Devolutions/IronRDP, archive + binary sha256 pins) to
