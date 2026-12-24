@@ -70,6 +70,8 @@
       ansible.builtin.shell: |
         systemctl --user stop pi-muse-mcp 2>/dev/null || true
         systemctl --user disable pi-muse-mcp 2>/dev/null || true
+        state=$(systemctl --user is-active pi-muse-mcp 2>/dev/null || true)
+        case "$state" in inactive|failed) ;; *) echo "old pi-muse-mcp still $state; refusing" >&2; exit 1;; esac
       become: true
       become_user: "{{ remote_mcp_user }}"
       environment: {XDG_RUNTIME_DIR: "/run/user/{{ remote_mcp_uid | default(1001) }}"}
