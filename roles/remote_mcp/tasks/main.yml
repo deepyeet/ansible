@@ -42,9 +42,9 @@
         update_cache: false
     - name: Check existing source pin and cleanliness
       ansible.builtin.shell: |
-        head=
-        dirty=dirty
-        [ "" = "{{ remote_mcp_repo_commit }}" ] && [ -z "" ] && echo clean-pin || echo needs-clone
+        head=$(git -C "/opt/remote-mcp/src/{{ remote_mcp_repo_commit }}" rev-parse HEAD 2>/dev/null || true)
+        dirty=$(git -C "/opt/remote-mcp/src/{{ remote_mcp_repo_commit }}" status --porcelain 2>/dev/null || echo dirty)
+        [ "$head" = "{{ remote_mcp_repo_commit }}" ] && [ -z "$dirty" ] && echo clean-pin || echo needs-clone
       register: remote_mcp_src_state
       changed_when: false
       when: not ansible_check_mode

@@ -19,6 +19,7 @@
           - slot_sniper_coord_image_tag | length > 0
           - slot_sniper_coord_image_tag != 'latest'
           - slot_sniper_coord_image_tag != '0.0.0-prep'
+          - slot_sniper_coord_image_tag == slot_sniper_coord_repo_commit[:7]
         fail_msg: >-
           Set slot_sniper_coord_image_tag to the slot-sniper-go git
           short hash being deployed (rollback = previous hash).
