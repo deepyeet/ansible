@@ -1,8 +1,8 @@
 ---
 # Full dev toolchain for an Ubuntu 24.04 VM. Idempotent: apt state=present,
 # pinned tarballs/zips guarded by version/existence checks, installers
-# guarded by `creates`. Re-running should report no changes except apt
-# cache refresh and sdkmanager licence acceptance.
+# guarded by `creates`. Re-running should report no changes except a
+# stale apt cache refresh.
 
 - name: Assert Ubuntu 24.04 x86_64
   ansible.builtin.assert:
@@ -255,7 +255,9 @@
   environment:
     JAVA_HOME: /usr/lib/jvm/java-21-openjdk-amd64
   register: dev_toolchain_licenses
-  changed_when: "'All SDK package licenses accepted' in dev_toolchain_licenses.stdout"
+  # sdkmanager prints "All SDK package licenses accepted" on every run;
+  # an "Accept?" prompt only appears when a licence is newly accepted.
+  changed_when: "'Accept?' in dev_toolchain_licenses.stdout"
 
 - name: Check installed Android SDK components
   ansible.builtin.stat:
