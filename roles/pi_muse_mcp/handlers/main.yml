@@ -4,4 +4,5 @@
     argv: [systemctl, --user, restart, pi-muse-mcp]
   become: true
   become_user: "{{ pi_muse_mcp_user }}"
+  environment: {XDG_RUNTIME_DIR: "/run/user/1001"}
   when: not ansible_check_mode

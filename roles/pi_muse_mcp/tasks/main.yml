@@ -12,7 +12,12 @@
           - vault_pi_muse_mcp_deploy_key | default('') | length > 100
           - vault_pi_muse_mcp_token_sha256 | default('') is match('^[0-9a-f]{64}$')
         fail_msg: "Set pinned commit and vault deploy key + token hash (hash only)."
-      no_log: true
+    - name: Ensure muse user
+      ansible.builtin.user: {name: "{{ pi_muse_mcp_user }}", shell: /bin/bash, create_home: true}
+    - name: Enable linger
+      ansible.builtin.command: {argv: [loginctl, enable-linger, "{{ pi_muse_mcp_user }}"]}
+      changed_when: false
+      when: not ansible_check_mode
     - name: Install dirs root-only
       ansible.builtin.file:
         path: "{{ item }}"
@@ -91,6 +96,7 @@
         argv: [systemctl, --user, daemon-reload]
       become: true
       become_user: "{{ pi_muse_mcp_user }}"
+      environment: {XDG_RUNTIME_DIR: "/run/user/{{ pi_muse_mcp_uid | default(1001) }}"}
       changed_when: false
       when: not ansible_check_mode
     - name: Start user service
@@ -98,5 +104,6 @@
         argv: [systemctl, --user, enable, --now, pi-muse-mcp]
       become: true
       become_user: "{{ pi_muse_mcp_user }}"
+      environment: {XDG_RUNTIME_DIR: "/run/user/{{ pi_muse_mcp_uid | default(1001) }}"}
       changed_when: false
       when: not ansible_check_mode

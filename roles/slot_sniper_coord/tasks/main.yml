@@ -38,6 +38,7 @@
         argv: [docker, compose, version]
       changed_when: false
       check_mode: false
+      when: not ansible_check_mode
 
     - name: Validate source pin and vault deploy key
       ansible.builtin.assert:
@@ -45,7 +46,6 @@
           - slot_sniper_coord_repo_commit is match('^[0-9a-f]{40}$')
           - vault_slot_sniper_deploy_key | default("") | length > 100
         fail_msg: "Set slot_sniper_coord_repo_commit (40-char) and vault deploy key."
-      no_log: true
     - name: Stack dir for deploy key
       ansible.builtin.file: {path: "{{ slot_sniper_coord_stack_dir }}", state: directory, owner: root, group: root, mode: '0700'}
     - name: Install vault deploy key
@@ -163,6 +163,7 @@
       loop: "{{ slot_sniper_config_files.results }}"
       loop_control:
         label: "{{ item.item }}"
+      when: not ansible_check_mode
 
     - name: Check one-time enrollment env file when enrolling
       ansible.builtin.stat:

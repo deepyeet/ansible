@@ -7,6 +7,10 @@
 # Runbook: roles/slot_sniper_coord/README.md.
 - name: Manage the slot-sniper coordinator container
   hosts: monolith
+  become: true
+  vars:
+    slot_sniper_coord_image_tag: "a36f7a2"
+    # slot_sniper_coord_repo_commit: set once slot-sniper-go repo exists
   roles:
     - role: slot_sniper_coord
       tags: [slot_sniper_coord]
