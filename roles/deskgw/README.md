@@ -1,7 +1,6 @@
 # deskgw Ansible role (Pi, Lightroom gateway only)
 
 Replaces `deploy/install-pi.sh` + `deploy/u10-pi-deskgw.sh` root scripts.
-Owner applies via deepyeet/ansible PR; agent does not push or run against Pi.
 
 ## Use (in ansible repo)
 No prebuilt artifact: the role clones the deskgw source repo on the Pi
@@ -10,8 +9,7 @@ so an empty Pi + this repo + vault recreates the service. Owner sets in
 group_vars/monolith/vars.yml: `deskgw_enabled: true`,
 `deskgw_repo_url`, `deskgw_repo_commit` (full 40-char SHA; upgrade =
 bump it), optionally `deskgw_repo_subdir` (default `connector/deskgw`)
-private repo cloned over SSH (`git@github.com:deepyeet/deskgw.git`) with read-only deploy key from vault `vault_deskgw_deploy_key`, installed root-only 0600 at `deskgw_repo_key_file` (default `/opt/deskgw/deploy_key`). Run
-`deploy/make-vault-bearer.sh` once (vault password prompt only).
+private repo cloned over SSH (`git@github.com:deepyeet/deskgw.git`) with read-only deploy key from vault `vault_deskgw_deploy_key`, installed root-only 0600 at `deskgw_repo_key_file` (default `/opt/deskgw/deploy_key`). Vault bearer and deploy key are already encrypted in group_vars/monolith/vault.yml.
 
 ```yaml
 - hosts: monolith
@@ -35,9 +33,7 @@ just built; pairing code from `deskgwctl pair`). `deploy/build-artifacts.sh`
 remains as a convenience builder, not a deployment dependency.
 
 ## Secrets
-None in repo. `deploy/make-vault-bearer.sh` generates the bearer and
-encrypts it into group_vars/monolith/vault.yml via ansible-vault
-encrypt_string (owner types vault password once, value never shown);
+None in repo. Bearer and deploy key live encrypted in group_vars/monolith/vault.yml;
 role passes it via stdin with
 no_log, never prints it. Without it provisioning is manual (role prints the
 command, service not started). Pairing code is not printed by the role;
