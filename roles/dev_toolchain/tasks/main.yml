@@ -56,7 +56,7 @@
   changed_when: "'using' in dev_toolchain_java_alt.stdout"
   loop: [java, javac]
 
-# --- Node LTS (NodeSource) + pnpm via corepack ---------------------------
+# --- Node LTS (NodeSource) + pnpm via npm --------------------------------
 - name: Add NodeSource signing key
   ansible.builtin.shell: >-
     curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
@@ -79,20 +79,17 @@
       Pin: origin deb.nodesource.com
       Pin-Priority: 600
 
-- name: Install Node.js LTS (bundles npm + corepack)
+- name: Install Node.js LTS (bundles npm; no corepack since Node 25)
   ansible.builtin.apt:
     name: nodejs
     state: present
     update_cache: true
     cache_valid_time: 3600
 
-- name: Enable corepack and activate pnpm
-  ansible.builtin.shell: |
-    corepack enable
-    corepack prepare pnpm@latest --activate
-    pnpm --version
-  register: dev_toolchain_pnpm
-  changed_when: false
+- name: Install pnpm via npm
+  ansible.builtin.shell: npm install -g pnpm@latest
+  args:
+    creates: /usr/bin/pnpm
 
 # --- Go (official pinned tarball) -----------------------------------------
 - name: Check installed Go version

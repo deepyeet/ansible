@@ -11,7 +11,7 @@ Applied via `playbooks/muse-vm.yml` (not imported from `site.yml`).
 | git, gh | apt (universe) | |
 | python3 + pip + venv, pipx | apt | |
 | uv | astral installer → /usr/local/bin | `creates` guard |
-| Node LTS (26) + npm, pnpm | NodeSource apt + corepack | updates with apt |
+| Node LTS (26) + npm, pnpm | NodeSource apt + npm global | Node updates with apt; no corepack since Node 25 |
 | Go 1.27.5 | go.dev tarball, sha256-pinned | bump pin in defaults |
 | Rust stable + clippy/rustfmt | rustup, per-user, minimal profile | |
 | JDK 17 + 21 | apt | 21 default; JAVA17_HOME/JAVA21_HOME exported |
