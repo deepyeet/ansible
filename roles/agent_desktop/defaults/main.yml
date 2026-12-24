@@ -13,6 +13,7 @@ agent_desktop_packages:
   - x11-xserver-utils
   - xfce4
   - xfce4-terminal
+  - xterm  # D2 live X11 tests type into xterm (V1)
   - dbus
   - python3-pil
   - python3-xlib
