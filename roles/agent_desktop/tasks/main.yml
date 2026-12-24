@@ -89,7 +89,9 @@
     state: directory
     owner: "{{ agent_desktop_user }}"
     group: "{{ agent_desktop_user }}"
-    mode: "0755"
+    # 0700 to match remote_mcp role (same dir); 0755 here made every
+    # combined run flip the mode back and forth (observed live).
+    mode: "0700"
 - name: agent-xserver unit
   ansible.builtin.template:
     src: agent-xserver.service.j2
