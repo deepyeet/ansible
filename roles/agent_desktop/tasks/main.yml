@@ -50,6 +50,14 @@
   register: agent_desktop_groups
   changed_when: "'removed' in agent_desktop_groups.stdout"
   when: not ansible_check_mode
+# Group removal alone is not enough: cloud-init grants the VM user
+# NOPASSWD sudo by name in 90-cloud-init-users (observed live).
+- name: Desktop user has no sudoers grant
+  ansible.builtin.lineinfile:
+    path: /etc/sudoers.d/90-cloud-init-users
+    regexp: '^{{ agent_desktop_user }}\s'
+    state: absent
+    validate: 'visudo -cf %s'
 - name: Enable linger for desktop user
   ansible.builtin.command: {argv: [loginctl, enable-linger, "{{ agent_desktop_user }}"]}
   changed_when: false

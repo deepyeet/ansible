@@ -59,6 +59,7 @@ class AgentDesktopTests(unittest.TestCase):
         # No sudo/docker for muse (dev-hardening MCP exec != root).
         self.assertIn("for g in sudo docker", text)
         self.assertIn('gpasswd -d "{{ agent_desktop_user }}"', text)
+        self.assertIn("/etc/sudoers.d/90-cloud-init-users", text)
 
     @unittest.skipUnless(
         __import__("importlib").util.find_spec("jinja2"),
