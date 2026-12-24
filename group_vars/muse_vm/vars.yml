@@ -6,8 +6,8 @@
 #   vault_remote_mcp_deploy_key       remote-mcp clone key (shared)
 agent_desktop_user: muse
 # VM pins (B2): Pi role-default pins do not move.
-agent_desktop_deskgw_commit: "d6c3a8ff022a926d7d85476a2a0eb2ab48880edb"
-remote_mcp_repo_commit: "6ce3720b1af9915b95c8acdc50877cd734656583"
+agent_desktop_deskgw_commit: "4078a8e93235821ba8707006bfd50b64762cc3c3"
+remote_mcp_repo_commit: "51b82c38a9f2321af3dce883b7748da9086727d3"
 remote_mcp_instances:
   - user: muse
     hostname: juju-muse
