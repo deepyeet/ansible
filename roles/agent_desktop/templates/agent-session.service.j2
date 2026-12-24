@@ -1,0 +1,16 @@
+[Unit]
+Description=Agent XFCE session on {{ agent_desktop_display }}
+BindsTo=agent-xserver.service
+After=agent-xserver.service
+[Service]
+Type=simple
+Environment=DISPLAY={{ agent_desktop_display }}
+Environment=XAUTHORITY=%t/agent-xserver/Xauthority
+ExecStartPre=/usr/bin/sh -c 'for i in $(seq 1 50); do xdpyinfo >/dev/null 2>&1 && exit 0; sleep 0.2; done; exit 1'
+ExecStart=/usr/bin/dbus-run-session -- /usr/bin/startxfce4
+Restart=on-failure
+RestartSec=2
+KillMode=mixed
+TimeoutStopSec=15
+[Install]
+WantedBy=default.target

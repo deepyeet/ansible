@@ -1,0 +1,19 @@
+---
+- name: Restart agent-xserver
+  ansible.builtin.command: {argv: [systemctl, --user, restart, agent-xserver]}
+  become: true
+  become_user: "{{ agent_desktop_user }}"
+  environment: {XDG_RUNTIME_DIR: "/run/user/{{ agent_desktop_uid }}"}
+  when: not ansible_check_mode
+- name: Restart agent-session
+  ansible.builtin.command: {argv: [systemctl, --user, restart, agent-session]}
+  become: true
+  become_user: "{{ agent_desktop_user }}"
+  environment: {XDG_RUNTIME_DIR: "/run/user/{{ agent_desktop_uid }}"}
+  when: not ansible_check_mode
+- name: Restart deskgw-desktop
+  ansible.builtin.command: {argv: [systemctl, --user, restart, deskgw-desktop]}
+  become: true
+  become_user: "{{ agent_desktop_user }}"
+  environment: {XDG_RUNTIME_DIR: "/run/user/{{ agent_desktop_uid }}"}
+  when: not ansible_check_mode

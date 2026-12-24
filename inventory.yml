@@ -68,3 +68,6 @@ all:
     album_sorter:
       hosts:
         ds223j_muse: {}
+    muse_vm:
+      hosts:
+        muse_vm: {}

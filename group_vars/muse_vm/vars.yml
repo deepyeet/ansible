@@ -1,0 +1,27 @@
+---
+# muse-vm group vars (A3). Vault vars referenced here live in
+# group_vars/muse_vm/vault.yml (not in repo plaintext):
+#   vault_remote_mcp_vm_token_sha256  token hash for the VM instance
+#   vault_deskgw_deploy_key           deskgw clone key (shared)
+#   vault_remote_mcp_deploy_key       remote-mcp clone key (shared)
+agent_desktop_user: muse
+remote_mcp_instances:
+  - user: muse
+    hostname: juju-muse
+    tags: "tag:res-mcp"
+    allowed_callers: ["node:muse.tail1d4696.ts.net"]
+    token_sha256_var: vault_remote_mcp_vm_token_sha256
+    read_write_paths: "%h"
+    hardening: dev
+    disabled_tools:
+      - gpu_status
+      - docker_ps
+      - docker_logs
+      - docker_inspect
+      - docker_images
+      - docker_stats
+    desktop_socket: "/run/user/1000/deskgw/desktop.sock"
+    environment:
+      DISPLAY: ":90"
+      XAUTHORITY: "/run/user/1000/agent-xserver/Xauthority"
+    legacy_migration: false

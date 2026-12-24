@@ -1,14 +1,22 @@
 ---
-# Full dev toolchain on the Hyper-V Ubuntu 24.04 dev VM (tailnet host
-# muse_vm). Deliberately NOT imported from site.yml: run explicitly.
+# muse-vm (Hyper-V Ubuntu 24.04 dev VM, tailnet host muse_vm):
+# dev toolchain + agent desktop + remote-mcp (A3, DESIGN467).
+# Deliberately NOT imported from site.yml: run explicitly.
 #
 #   export tunnel_proxy="${HTTPS_PROXY%:*}:3130"
 #   ansible-playbook playbooks/muse-vm.yml --check --diff   # dry run
 #   ansible-playbook playbooks/muse-vm.yml
 #   # then on the VM: verify-toolchain --emulator --docker
-- name: Dev toolchain on muse-vm
+# Idempotent; second run should report no changes.
+- name: muse-vm dev toolchain, agent desktop and remote-mcp
   hosts: muse_vm
   become: true
+  vars:
+    remote_mcp_enabled: true
   roles:
     - role: dev_toolchain
       tags: [dev_toolchain]
+    - role: agent_desktop
+      tags: [agent_desktop]
+    - role: remote_mcp
+      tags: [remote_mcp]

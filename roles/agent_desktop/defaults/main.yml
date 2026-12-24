@@ -1,0 +1,21 @@
+---
+# Agent desktop on muse-vm (A3, DESIGN467): Xvfb :90 + XFCE +
+# deskgw desktop service on a unix socket, all as user muse.
+agent_desktop_user: muse
+agent_desktop_display: ":90"
+agent_desktop_width: 1600
+agent_desktop_height: 1000
+agent_desktop_server: xvfb        # xvfb | xvnc (owner-watchable, P3)
+agent_desktop_vnc_bind: "127.0.0.1"
+agent_desktop_packages:
+  - xvfb
+  - xauth
+  - x11-xserver-utils
+  - xfce4
+  - xfce4-terminal
+  - dbus
+  - python3-pil
+  - python3-xlib
+  - fonts-noto-cjk
+  - fonts-noto-color-emoji
+  - curl

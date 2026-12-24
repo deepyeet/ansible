@@ -1,0 +1,15 @@
+[Unit]
+Description=deskgw desktop service (unix socket, X11 backend)
+BindsTo=agent-xserver.service
+After=agent-xserver.service
+[Service]
+Type=simple
+Environment=DISPLAY={{ agent_desktop_display }}
+Environment=XAUTHORITY=%t/agent-xserver/Xauthority
+ExecStart=/usr/bin/python3 -P -m deskgw desktop --socket %t/deskgw/desktop.sock --display {{ agent_desktop_display }} --width {{ agent_desktop_width }} --height {{ agent_desktop_height }} --state-dir %S/deskgw-desktop
+WorkingDirectory=/opt/deskgw/current
+Restart=on-failure
+RestartSec=2
+UMask=0077
+[Install]
+WantedBy=default.target

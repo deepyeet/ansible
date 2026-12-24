@@ -1,0 +1,155 @@
+---
+# Agent desktop (A3, DESIGN467). Runs as root via playbook become;
+# user units are managed as agent_desktop_user. Restart only what
+# changed; a deskgw-only release change restarts deskgw-desktop
+# only, never agent-xserver (GUI apps survive).
+- name: Validate inputs
+  ansible.builtin.assert:
+    that:
+      - agent_desktop_server in ['xvfb', 'xvnc']
+      - agent_desktop_display is match('^:[0-9]+$')
+      - agent_desktop_width | int >= 320
+      - agent_desktop_height | int >= 240
+- name: Resolve desktop user uid
+  ansible.builtin.command: {argv: [id, -u, "{{ agent_desktop_user }}"]}
+  register: agent_desktop_uid_cmd
+  changed_when: false
+  check_mode: false
+- name: Record desktop uid
+  ansible.builtin.set_fact:
+    agent_desktop_uid: "{{ agent_desktop_uid_cmd.stdout | trim }}"
+- name: Desktop packages
+  ansible.builtin.apt:
+    name: "{{ agent_desktop_packages + (['tigervnc-standalone-server'] if agent_desktop_server == 'xvnc' else []) }}"
+    state: present
+    update_cache: false
+- name: Desktop user in kvm group (Android emulator), not sudo
+  ansible.builtin.user:
+    name: "{{ agent_desktop_user }}"
+    groups: [kvm]
+    append: true
+- name: Enable linger for desktop user
+  ansible.builtin.command: {argv: [loginctl, enable-linger, "{{ agent_desktop_user }}"]}
+  changed_when: false
+  when: not ansible_check_mode
+# deskgw release: shared tasks from the deskgw role. The gateway
+# role itself stays disabled here (deskgw_enabled false), so its
+# handler notify is inert; restart below is explicit on change.
+- name: deskgw release check (shared)
+  ansible.builtin.include_role:
+    name: deskgw
+    tasks_from: release_check
+- name: deskgw release install (shared)
+  ansible.builtin.include_role:
+    name: deskgw
+    tasks_from: release_install
+- name: deskgw release activate (shared)
+  ansible.builtin.include_role:
+    name: deskgw
+    tasks_from: release_activate
+- name: User unit directory
+  ansible.builtin.file:
+    path: "/home/{{ agent_desktop_user }}/.config/systemd/user"
+    state: directory
+    owner: "{{ agent_desktop_user }}"
+    group: "{{ agent_desktop_user }}"
+    mode: "0755"
+- name: agent-xserver unit
+  ansible.builtin.template:
+    src: agent-xserver.service.j2
+    dest: "/home/{{ agent_desktop_user }}/.config/systemd/user/agent-xserver.service"
+    owner: "{{ agent_desktop_user }}"
+    group: "{{ agent_desktop_user }}"
+    mode: "0644"
+  register: agent_xserver_unit
+  notify: Restart agent-xserver
+- name: agent-session unit
+  ansible.builtin.template:
+    src: agent-session.service.j2
+    dest: "/home/{{ agent_desktop_user }}/.config/systemd/user/agent-session.service"
+    owner: "{{ agent_desktop_user }}"
+    group: "{{ agent_desktop_user }}"
+    mode: "0644"
+  register: agent_session_unit
+  notify: Restart agent-session
+- name: deskgw-desktop unit
+  ansible.builtin.template:
+    src: deskgw-desktop.service.j2
+    dest: "/home/{{ agent_desktop_user }}/.config/systemd/user/deskgw-desktop.service"
+    owner: "{{ agent_desktop_user }}"
+    group: "{{ agent_desktop_user }}"
+    mode: "0644"
+  register: deskgw_desktop_unit
+  notify: Restart deskgw-desktop
+- name: agent-gui launcher
+  ansible.builtin.template:
+    src: agent-gui.j2
+    dest: /usr/local/bin/agent-gui
+    owner: root
+    group: root
+    mode: "0755"
+- name: profile.d desktop defaults
+  ansible.builtin.template:
+    src: profile-agent-desktop.sh.j2
+    dest: /etc/profile.d/agent-desktop.sh
+    owner: root
+    group: root
+    mode: "0644"
+- name: xfconf defaults (no compositor, no screensaver/lock, no power mgmt)
+  ansible.builtin.shell: |
+    set -eu
+    export DISPLAY={{ agent_desktop_display }}
+    export XAUTHORITY="/run/user/{{ agent_desktop_uid }}/agent-xserver/Xauthority"
+    if ! xdpyinfo >/dev/null 2>&1; then echo no-display; exit 0; fi
+    xfconf-query -c xfwm4 -p /general/use_compositing -s false 2>/dev/null || \
+      xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false
+    xfconf-query -c xfce4-screensaver -p /saver/enabled -s false 2>/dev/null || \
+      xfconf-query -c xfce4-screensaver -p /saver/enabled -n -t bool -s false || true
+    xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -s false 2>/dev/null || \
+      xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -n -t bool -s false || true
+    echo applied
+  become: true
+  become_user: "{{ agent_desktop_user }}"
+  register: agent_xfconf
+  changed_when: false
+  when: not ansible_check_mode
+- name: Daemon reload (user)
+  ansible.builtin.command: {argv: [systemctl, --user, daemon-reload]}
+  become: true
+  become_user: "{{ agent_desktop_user }}"
+  environment: {XDG_RUNTIME_DIR: "/run/user/{{ agent_desktop_uid }}"}
+  changed_when: false
+  when: not ansible_check_mode
+- name: Enable and start desktop units
+  ansible.builtin.command:
+    argv: [systemctl, --user, enable, --now, agent-xserver, agent-session, deskgw-desktop]
+  become: true
+  become_user: "{{ agent_desktop_user }}"
+  environment: {XDG_RUNTIME_DIR: "/run/user/{{ agent_desktop_uid }}"}
+  changed_when: false
+  when: not ansible_check_mode
+- name: Restart deskgw-desktop on release change only
+  ansible.builtin.command: {argv: [systemctl, --user, restart, deskgw-desktop]}
+  become: true
+  become_user: "{{ agent_desktop_user }}"
+  environment: {XDG_RUNTIME_DIR: "/run/user/{{ agent_desktop_uid }}"}
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - (deskgw_release_extract.changed | default(false)) or (deskgw_release_link.changed | default(false))
+- name: Verify desktop socket answers
+  ansible.builtin.command:
+    argv:
+      - curl
+      - -sS
+      - --unix-socket
+      - "/run/user/{{ agent_desktop_uid }}/deskgw/desktop.sock"
+      - http://localhost/v1/session/status
+  become: true
+  become_user: "{{ agent_desktop_user }}"
+  register: agent_desktop_status
+  changed_when: false
+  retries: 10
+  delay: 2
+  until: agent_desktop_status.rc == 0
+  when: not ansible_check_mode

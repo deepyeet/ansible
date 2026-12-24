@@ -1,0 +1,5 @@
+#!/bin/sh
+# Launch a GUI app on the agent desktop, detached from the caller.
+export DISPLAY={{ agent_desktop_display }}
+export XAUTHORITY="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/agent-xserver/Xauthority"
+exec systemd-run --user --scope --quiet -- "$@"
