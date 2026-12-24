@@ -30,3 +30,23 @@ deskgw_health_url: "http://127.0.0.1:58791/v1/session/status"  # expect 401 unau
 # vault_deskgw_client_bearer: ""  # vault; if set provision via stdin no_log
 # If empty, provisioning is MANUAL and service is not started by role.
 deskgw_provision: true
+
+# Host RDP (DESIGN-RDP): DISABLED by default. Enabling is a supervised,
+# separately reviewed step (U0 spike + view-only first); these vars only
+# carry connection parameters and the password overlay PATH. No password
+# value ever goes through this role/repo/config.
+deskgw_host_rdp_enabled: false
+deskgw_host_rdp_host: ""            # juju-pc tailnet FQDN (*.ts.net) or tailnet IP
+deskgw_host_rdp_port: 3389
+deskgw_host_rdp_username: ""
+deskgw_host_rdp_domain: ""
+deskgw_host_rdp_cert_sha256: ""     # pinned, read at the PC
+deskgw_host_rdp_binary: "/opt/deskgw/ironrdp-agent"
+deskgw_host_rdp_binary_sha256: ""   # mandatory pin when enabled
+deskgw_host_rdp_password_file: "/var/lib/deskgw/host-rdp-password"  # overlay path only, 0600 deskgw
+deskgw_host_rdp_width: 1600
+deskgw_host_rdp_height: 1000
+deskgw_host_rdp_lease_max_minutes: 60
+# Owner live-view/STOP auth stub: SHA256 hex of owner token, "" = disabled.
+# Passkey is the recommended final mechanism (DESIGN-RDP s8).
+deskgw_owner_token_sha256: ""
