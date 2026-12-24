@@ -1,0 +1,12 @@
+---
+# Release activate (A1): flip current symlink. Handler notify
+# is inert where deskgw_enabled is false (muse-vm).
+- name: Current symlink to commit release
+  register: deskgw_release_link
+  ansible.builtin.file:
+    src: "{{ deskgw_release_dir }}"
+    dest: "{{ deskgw_install_root }}/current"
+    state: link
+    force: true
+  when: not ansible_check_mode
+  notify: Restart deskgw

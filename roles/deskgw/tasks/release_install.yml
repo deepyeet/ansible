@@ -1,0 +1,85 @@
+---
+# Release install (A1): build archive, extract, verify, RELEASE.
+# Build archive on target from verified source (package .py only,
+# reproducible tar), only when extraction will actually run.
+# creates= makes re-runs idempotent per commit.
+- name: Build release archive from source
+  ansible.builtin.command:
+    argv:
+      - tar
+      - --sort=name
+      - --owner=0
+      - --group=0
+      - --numeric-owner
+      - --mtime=2026-01-01
+      - --exclude=deskgw/tests
+      - --exclude=deskgw/__pycache__
+      - --exclude=desklib/tests
+      - --exclude=desklib/__pycache__
+      - -I
+      - gzip -n
+      - -cf
+      - "{{ deskgw_archive_path }}"
+      - -C
+      - "{{ deskgw_src_dir }}/{{ deskgw_repo_subdir | dirname }}"
+      - deskgw
+      - desklib
+    creates: "{{ deskgw_archive_path }}"
+  when: not ansible_check_mode and deskgw_release_needs_extract | default(true) | bool
+
+# Extract only into a release dir with neither package present
+# (pre-extract diff above): an existing matching release is left
+# byte-untouched, so this notify -- and the restart -- fires only
+# when a release is actually installed, never on a same-pin
+# re-run. No creates=: absence of both packages, proven by the
+# stat/diff above, is the condition, not a marker file.
+- name: Extract release
+  register: deskgw_release_extract
+  ansible.builtin.unarchive:
+    src: "{{ deskgw_archive_path }}"
+    dest: "{{ deskgw_release_dir }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "u=rwX,go=rX"
+  when: not ansible_check_mode and deskgw_release_needs_extract | default(true) | bool
+  notify: Restart deskgw
+
+- name: Diff extracted release against pinned checkout
+  ansible.builtin.command:
+    argv:
+      - diff
+      - -r
+      - --exclude=tests
+      - --exclude=__pycache__
+      - "{{ deskgw_src_dir }}/{{ deskgw_repo_subdir | dirname }}/{{ item }}"
+      - "{{ deskgw_release_dir }}/{{ item }}"
+  loop: [deskgw, desklib]
+  register: deskgw_release_diff
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Assert extracted release matches pinned checkout
+  ansible.builtin.assert:
+    that: deskgw_release_diff.results | selectattr('rc', 'ne', 0) | list | length == 0
+    fail_msg: >-
+      Extracted release in {{ deskgw_release_dir }} does not match the
+      pinned checkout {{ deskgw_repo_commit }} (the archive it came
+      from is stale or corrupt). Do not delete either: rename
+      {{ deskgw_release_dir }} and {{ deskgw_archive_path }} aside
+      and re-run to rebuild the archive and extract fresh.
+      Diff: {{ deskgw_release_diff.results
+      | map(attribute='stdout') | join(' ') | truncate(1000) }}
+      {{ deskgw_release_diff.results
+      | map(attribute='stderr') | join(' ') | truncate(1000) }}
+  when: not ansible_check_mode
+
+- name: Record release commit in RELEASE
+  ansible.builtin.copy:
+    content: "{{ deskgw_repo_commit }}\n"
+    dest: "{{ deskgw_release_dir }}/RELEASE"
+    owner: root
+    group: root
+    mode: "0644"
+

@@ -1,0 +1,152 @@
+---
+# Release check (A1, DESIGN467): pinned release paths, clone,
+# verify, decide extraction. Shared by the Pi gateway role and
+# agent_desktop on muse-vm (include_role tasks_from). No gateway
+# mutation happens here; the lease guard in main.yml still
+# precedes every mutation it preceded before the split.
+- name: Release dir is pinned commit (immutable per source)
+  ansible.builtin.set_fact:
+    deskgw_release_dir: "{{ deskgw_install_root }}/{{ deskgw_repo_commit[:12] }}"
+    deskgw_src_dir: "{{ deskgw_install_root }}/src/{{ deskgw_repo_commit }}"
+    deskgw_archive_path: "{{ deskgw_install_root }}/archives/deskgw-{{ deskgw_repo_commit[:12] }}.tgz"
+    deskgw_ironrdp_archive_path: "{{ deskgw_install_root }}/archives/ironrdp-agent-{{ deskgw_ironrdp_agent_version }}-linux-arm64.tar.gz"
+    deskgw_ironrdp_extract_dir: "{{ deskgw_install_root }}/archives/ironrdp-agent-{{ deskgw_ironrdp_agent_version }}"
+
+- name: Install root and release/bin directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ deskgw_install_root }}"
+    - "{{ deskgw_release_dir }}"
+    - "{{ deskgw_release_dir }}/bin"
+
+- name: Source and archive staging dirs root-only (no local-user swap)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ deskgw_install_root }}/src"
+    - "{{ deskgw_install_root }}/archives"
+
+- name: Install vault deploy key root-only 0600
+  ansible.builtin.copy:
+    content: "{{ vault_deskgw_deploy_key }}\n"
+    dest: "{{ deskgw_repo_key_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  when: (vault_deskgw_deploy_key | default('') | length) > 100
+  no_log: true
+
+- name: Ensure git, python3, Pillow and cryptography (empty-Pi recreation)
+  # Pillow: gateway region crop / stale check / live-view transcode.
+  # cryptography: ES256 passkey verification for the owner page
+  # (fail-closed without it; no pure-Python fallback).
+  ansible.builtin.apt:
+    name: [git, python3, python3-pil, python3-cryptography]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: not ansible_check_mode
+
+# Clone pinned source on target; no prebuilt artifact anywhere.
+# Full clone (not shallow) so an arbitrary pinned commit resolves.
+- name: Clone deskgw source at pinned commit
+  ansible.builtin.git:
+    repo: "{{ deskgw_repo_url }}"
+    dest: "{{ deskgw_src_dir }}"
+    version: "{{ deskgw_repo_commit }}"
+    key_file: "{{ deskgw_repo_key_file | default(omit, true) }}"
+    accept_hostkey: "{{ deskgw_repo_url is not match('^https://') }}"
+    update: false
+    force: false
+  when: not ansible_check_mode
+
+- name: Verify checkout is exactly the pinned, clean commit
+  ansible.builtin.command:
+    argv: [git, -C, "{{ deskgw_src_dir }}", status, --porcelain]
+  register: deskgw_git_status
+  changed_when: false
+  when: not ansible_check_mode
+- name: Verify HEAD
+  ansible.builtin.command:
+    argv: [git, -C, "{{ deskgw_src_dir }}", rev-parse, HEAD]
+  register: deskgw_git_head
+  changed_when: false
+  when: not ansible_check_mode
+- name: Assert pinned clean checkout
+  ansible.builtin.assert:
+    that:
+      - deskgw_git_head.stdout == deskgw_repo_commit
+      - deskgw_git_status.stdout | length == 0
+    fail_msg: "Checkout is not the pinned clean commit; refusing to build."
+  when: not ansible_check_mode
+
+# Pre-extract diff: an existing release (live, if current points
+# at it, or hand-made/partial) is never extracted over. If either
+# package dir exists, both must already match the pinned checkout
+# exactly; a mismatch fails here, before any overwrite, and the
+# operator renames the release aside (never deletes it) and
+# re-runs. A matching release is left untouched and extraction is
+# skipped below, so a same-pin re-run neither mutates the live
+# release nor notifies a restart. Only a release with neither
+# package dir (fresh, or a pin bump's new dir) is extracted into.
+- name: Stat existing release packages
+  ansible.builtin.stat:
+    path: "{{ deskgw_release_dir }}/{{ item }}"
+  loop: [deskgw, desklib]
+  register: deskgw_existing_release
+  when: not ansible_check_mode
+
+- name: Decide whether a release already exists
+  ansible.builtin.set_fact:
+    deskgw_release_present: >-
+      {{ deskgw_existing_release.results
+         | selectattr('stat.exists') | list | length > 0 }}
+  when: not ansible_check_mode
+
+- name: Diff existing release against pinned checkout (pre-extract)
+  ansible.builtin.command:
+    argv:
+      - diff
+      - -r
+      - --exclude=tests
+      - --exclude=__pycache__
+      - "{{ deskgw_src_dir }}/{{ deskgw_repo_subdir | dirname }}/{{ item }}"
+      - "{{ deskgw_release_dir }}/{{ item }}"
+  loop: [deskgw, desklib]
+  register: deskgw_existing_release_diff
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode and deskgw_release_present | default(false) | bool
+
+- name: Assert existing release matches pinned checkout before overwrite
+  ansible.builtin.assert:
+    that: >-
+      not (deskgw_release_present | bool)
+      or deskgw_existing_release_diff.results
+         | selectattr('rc', 'ne', 0) | list | length == 0
+    fail_msg: >-
+      Existing release in {{ deskgw_release_dir }} does not match the
+      pinned checkout {{ deskgw_repo_commit }}, and extraction would
+      overwrite it. Refusing to extract over it. Do not delete it:
+      rename {{ deskgw_release_dir }} aside (it may be the live,
+      hand-made or partial release) and re-run to extract fresh.
+      Diff: {{ deskgw_existing_release_diff.results
+      | map(attribute='stdout', default='') | join(' ') | truncate(1000) }}
+      {{ deskgw_existing_release_diff.results
+      | map(attribute='stderr', default='') | join(' ') | truncate(1000) }}
+  when: not ansible_check_mode
+
+- name: Decide whether extraction is needed
+  ansible.builtin.set_fact:
+    deskgw_release_needs_extract: "{{ not (deskgw_release_present | bool) }}"
+  when: not ansible_check_mode
+

@@ -25,11 +25,16 @@ def read_yaml(rel_path):
 
 
 def role_tasks():
-    """Flatten the role's task list, descending into blocks, in order."""
+    """Flatten the role's task list, descending into blocks and
+    following import_tasks (A1 release split), in order."""
     flat = []
 
     def walk(tasks):
         for task in tasks or []:
+            imp = task.get("ansible.builtin.import_tasks")
+            if imp:
+                walk(read_yaml(f"roles/deskgw/tasks/{imp}"))
+                continue
             flat.append(task)
             walk(task.get("block"))
 
@@ -55,6 +60,83 @@ class DeskgwRoleTests(unittest.TestCase):
         cls.defaults = read_yaml("roles/deskgw/defaults/main.yml")
         cls.tasks = role_tasks()
         cls.names = [t.get("name") for t in cls.tasks]
+
+    def test_flattened_task_order(self):
+        # A1: release split must not reorder the Pi run (except the
+        # release-dir set_fact, now after disk/user/state tasks,
+        # none of which uses it). Lease guard still precedes every
+        # mutation it preceded before.
+        self.assertEqual(self.names, ['Skip when disabled',
+ 'deskgw (enabled)',
+ 'Validate inputs',
+ 'Check free disk on /',
+ 'Require minimum free disk',
+ 'Create deskgw group',
+ 'Create deskgw user (no shell, no sudo)',
+ 'State and runtime directories 0700',
+ 'Release dir is pinned commit (immutable per source)',
+ 'Install root and release/bin directories',
+ 'Source and archive staging dirs root-only (no local-user swap)',
+ 'Install vault deploy key root-only 0600',
+ 'Ensure git, python3, Pillow and cryptography (empty-Pi recreation)',
+ 'Clone deskgw source at pinned commit',
+ 'Verify checkout is exactly the pinned, clean commit',
+ 'Verify HEAD',
+ 'Assert pinned clean checkout',
+ 'Stat existing release packages',
+ 'Decide whether a release already exists',
+ 'Diff existing release against pinned checkout (pre-extract)',
+ 'Assert existing release matches pinned checkout before overwrite',
+ 'Decide whether extraction is needed',
+ 'Check for active leases before any gateway mutation',
+ 'Parse active leases from status',
+ 'Refuse to restart gateway under an active lease',
+ 'Warn that deskgw_force overrides active leases',
+ 'Stat installed ironrdp-agent',
+ 'Decide whether ironrdp-agent needs (re)install',
+ 'ironrdp-agent install skipped in check mode',
+ 'Install pinned ironrdp-agent',
+ 'Download ironrdp-agent archive (sha256 pinned)',
+ 'ironrdp-agent extract dir root-only',
+ 'Extract ironrdp-agent archive',
+ 'Install ironrdp-agent binary root 0755',
+ 'Re-stat ironrdp-agent after install',
+ 'Assert installed ironrdp-agent matches binary pin',
+ 'Build release archive from source',
+ 'Extract release',
+ 'Diff extracted release against pinned checkout',
+ 'Assert extracted release matches pinned checkout',
+ 'Record release commit in RELEASE',
+ 'Bin wrappers',
+ 'Current symlink to commit release',
+ 'Systemd unit (hardened)',
+ 'Check existing provisioning',
+ 'Provision deskgw from vault bearer (once, stdin, no_log)',
+ 'Pairing code retrieval (vault provision, output hidden)',
+ 'Provisioning disabled, no config (service not started)',
+ 'Manual provision required (no vault bearer)',
+ 'Re-check provisioning',
+ 'Host RDP block not managed by this role',
+ 'Validate host RDP vars when enabled',
+ 'Stat ironrdp-agent binary when host RDP enabled',
+ 'Assert ironrdp-agent pin when host RDP enabled',
+ 'Stat password overlay when host RDP enabled (never read)',
+ 'Assert password overlay shape when host RDP enabled',
+ 'Validate owner page prerequisites when enabled',
+ 'Merge host_rdp block into config (stdin JSON, no secrets)',
+ 'Enable and start deskgw (only when provisioned)',
+ 'Flush handlers (restart into new release before health check)',
+ 'Health check',
+ 'Read tailscale serve status',
+ 'Decide whether tailscale serve entry is already correct',
+ 'Tailscale serve entry would be configured in check mode',
+ 'Configure tailscale serve for agent API',
+ 'Re-read tailscale serve status',
+ 'Assert tailscale serve entry is correct',
+ 'Host selfcheck',
+ 'Parse host selfcheck',
+ 'Show host selfcheck result',
+ 'Assert host selfcheck passes (or host intentionally disabled)'])
 
     def test_one_pin_in_total(self):
         # The pin lives only in role defaults. Playbook vars: outrank
