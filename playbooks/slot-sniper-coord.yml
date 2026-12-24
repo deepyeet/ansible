@@ -7,7 +7,7 @@
   become: true
   vars:
     slot_sniper_coord_enabled: true
-    slot_sniper_coord_image_tag: "a36f7a2"
+    slot_sniper_coord_image_tag: "7f27af6"
   roles:
     - role: slot_sniper_coord
       tags: [slot_sniper_coord]

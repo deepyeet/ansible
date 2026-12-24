@@ -40,12 +40,13 @@
         name: [git, golang-go]
         state: present
         update_cache: false
-    - name: Check existing source pin
-      ansible.builtin.command:
-        argv: [git, -C, "/opt/remote-mcp/src/{{ remote_mcp_repo_commit }}", rev-parse, HEAD]
-      register: remote_mcp_src_head
+    - name: Check existing source pin and cleanliness
+      ansible.builtin.shell: |
+        head=
+        dirty=dirty
+        [ "" = "{{ remote_mcp_repo_commit }}" ] && [ -z "" ] && echo clean-pin || echo needs-clone
+      register: remote_mcp_src_state
       changed_when: false
-      failed_when: false
       when: not ansible_check_mode
     - name: Clone pinned source
       ansible.builtin.git:
@@ -55,43 +56,52 @@
         key_file: "{{ remote_mcp_repo_key_file }}"
         accept_hostkey: true
         force: true
-      when: not ansible_check_mode and (remote_mcp_src_head.stdout | default("") | trim) != remote_mcp_repo_commit
-    - name: Check build stamp
+      when: not ansible_check_mode and (remote_mcp_src_state.stdout | default("") | trim) != "clean-pin"
+    # Pin-specific artifact: rollback A->B->A must reinstall A, never stale B.
+    # Toolchain-only changes do not rebuild; bump pin or delete artifact.
+    - name: Check pin artifact
       ansible.builtin.stat:
-        path: "/opt/remote-mcp/.built-{{ remote_mcp_repo_commit }}"
-      register: remote_mcp_stamp
+        path: "/opt/remote-mcp/remote-mcp.new-{{ remote_mcp_repo_commit }}"
+        checksum_algorithm: sha256
+      register: remote_mcp_artifact
       when: not ansible_check_mode
     - name: Build binary
       ansible.builtin.command:
-        argv: [go, build, -trimpath, -ldflags=-s -w, -o, /opt/remote-mcp/remote-mcp.new, ./cmd/remote-mcp]
+        argv: [go, build, -trimpath, -ldflags=-s -w, -o, "/opt/remote-mcp/remote-mcp.new-{{ remote_mcp_repo_commit }}", ./cmd/remote-mcp]
         chdir: "/opt/remote-mcp/src/{{ remote_mcp_repo_commit }}"
       environment: {CGO_ENABLED: "0", GOFLAGS: -mod=mod, GOPATH: /opt/remote-mcp/gopath, GOCACHE: /opt/remote-mcp/gocache}
       changed_when: true
-      when: not ansible_check_mode and not (remote_mcp_stamp.stat.exists | default(false))
-    - name: Record build stamp
+      when: not ansible_check_mode and not (remote_mcp_artifact.stat.exists | default(false))
+    - name: Re-check pin artifact
+      ansible.builtin.stat:
+        path: "/opt/remote-mcp/remote-mcp.new-{{ remote_mcp_repo_commit }}"
+        checksum_algorithm: sha256
+      register: remote_mcp_artifact2
+      when: not ansible_check_mode
+    - name: Assert pin artifact exists
+      ansible.builtin.assert:
+        that: remote_mcp_artifact2.stat.exists | default(false)
+        fail_msg: "remote-mcp artifact for pinned commit missing after build"
+      when: not ansible_check_mode
+    - name: Install binary
       ansible.builtin.copy:
-        content: "{{ remote_mcp_repo_commit }}
+        src: "/opt/remote-mcp/remote-mcp.new-{{ remote_mcp_repo_commit }}"
+        dest: "{{ remote_mcp_binary }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart remote-mcp user service
+      when: not ansible_check_mode
+    - name: Record build stamp after install
+      ansible.builtin.copy:
+        content: "{{ remote_mcp_repo_commit }} {{ remote_mcp_artifact2.stat.checksum }}
 "
         dest: "/opt/remote-mcp/.built-{{ remote_mcp_repo_commit }}"
         owner: root
         group: root
         mode: "0600"
       when: not ansible_check_mode
-    - name: Check built binary present
-      ansible.builtin.stat:
-        path: /opt/remote-mcp/remote-mcp.new
-      register: remote_mcp_new
-      when: not ansible_check_mode
-    - name: Install binary
-      ansible.builtin.copy:
-        src: /opt/remote-mcp/remote-mcp.new
-        dest: "{{ remote_mcp_binary }}"
-        remote_src: true
-        owner: root
-        group: root
-        mode: '0755'
-      notify: Restart remote-mcp user service
-      when: not ansible_check_mode and (remote_mcp_new.stat.exists | default(false))
     - name: Stop and disable old user service
       ansible.builtin.shell: |
         systemctl --user stop pi-muse-mcp 2>/dev/null || true
