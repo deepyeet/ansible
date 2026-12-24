@@ -1,0 +1,8 @@
+---
+galaxy_info:
+  role_name: dev_toolchain
+  description: Full development toolchain for an Ubuntu 24.04 dev VM
+  platforms:
+    - name: Ubuntu
+      versions: ["24.04"]
+dependencies: []

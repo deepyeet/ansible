@@ -1,0 +1,304 @@
+---
+# Full dev toolchain for an Ubuntu 24.04 VM. Idempotent: apt state=present,
+# pinned tarballs/zips guarded by version/existence checks, installers
+# guarded by `creates`. Re-running should report no changes except apt
+# cache refresh and sdkmanager licence acceptance.
+
+- name: Assert Ubuntu 24.04 x86_64
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == "Ubuntu"
+      - ansible_architecture == "x86_64"
+    fail_msg: "dev_toolchain targets Ubuntu x86_64 (got {{ ansible_distribution }} {{ ansible_architecture }})"
+
+- name: Check whether universe component is already enabled
+  ansible.builtin.shell: >-
+    grep -RhsE '^(Components:.*\buniverse\b|deb .* universe)' 
+    /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | head -1
+  register: dev_toolchain_universe
+  changed_when: false
+  check_mode: false
+
+- name: Enable universe component (gh, fd-find, bat, docker.io live there)
+  ansible.builtin.apt_repository:
+    repo: "deb http://archive.ubuntu.com/ubuntu {{ ansible_distribution_release }} universe"
+    state: present
+    filename: universe
+  when: dev_toolchain_universe.stdout | length == 0
+
+- name: Update apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install apt toolchain packages
+  ansible.builtin.apt:
+    name: "{{ dev_toolchain_apt_packages }}"
+    state: present
+
+# fd/bat ship as fdfind/batcat on Ubuntu; provide the upstream names.
+- name: Symlink fd and bat to upstream names
+  ansible.builtin.file:
+    src: "/usr/bin/{{ item.src }}"
+    dest: "/usr/local/bin/{{ item.dest }}"
+    state: link
+  loop:
+    - { src: fdfind, dest: fd }
+    - { src: batcat, dest: bat }
+
+- name: Make JDK 21 the default java/javac
+  ansible.builtin.shell: >-
+    [ "$(readlink -f /etc/alternatives/{{ item }})" =
+      "/usr/lib/jvm/java-21-openjdk-amd64/bin/{{ item }}" ] ||
+    update-alternatives --set {{ item }}
+    /usr/lib/jvm/java-21-openjdk-amd64/bin/{{ item }}
+  register: dev_toolchain_java_alt
+  changed_when: "'using' in dev_toolchain_java_alt.stdout"
+  loop: [java, javac]
+
+# --- Node LTS (NodeSource) + pnpm via corepack ---------------------------
+- name: Add NodeSource signing key
+  ansible.builtin.shell: >-
+    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+    | gpg --dearmor -o /usr/share/keyrings/nodesource.gpg
+  args:
+    creates: /usr/share/keyrings/nodesource.gpg
+
+- name: Add NodeSource repository
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_{{ dev_toolchain_node_major }}.x nodistro main"
+    state: present
+    filename: nodesource
+
+- name: Pin NodeSource above Ubuntu nodejs
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/nodesource
+    mode: "0644"
+    content: |
+      Package: nodejs
+      Pin: origin deb.nodesource.com
+      Pin-Priority: 600
+
+- name: Install Node.js LTS (bundles npm + corepack)
+  ansible.builtin.apt:
+    name: nodejs
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Enable corepack and activate pnpm
+  ansible.builtin.shell: |
+    corepack enable
+    corepack prepare pnpm@latest --activate
+    pnpm --version
+  register: dev_toolchain_pnpm
+  changed_when: false
+
+# --- Go (official pinned tarball) -----------------------------------------
+- name: Check installed Go version
+  ansible.builtin.command: /usr/local/go/bin/go version
+  register: dev_toolchain_go_current
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install Go {{ dev_toolchain_go_version }}
+  when: dev_toolchain_go_version not in (dev_toolchain_go_current.stdout | default(''))
+  block:
+    - name: Download Go tarball (checksum-verified)
+      ansible.builtin.get_url:
+        url: "https://go.dev/dl/go{{ dev_toolchain_go_version }}.linux-amd64.tar.gz"
+        dest: "/tmp/go{{ dev_toolchain_go_version }}.linux-amd64.tar.gz"
+        checksum: "sha256:{{ dev_toolchain_go_sha256 }}"
+        mode: "0644"
+    - name: Remove previous Go tree
+      ansible.builtin.file:
+        path: /usr/local/go
+        state: absent
+    - name: Extract Go to /usr/local
+      ansible.builtin.unarchive:
+        src: "/tmp/go{{ dev_toolchain_go_version }}.linux-amd64.tar.gz"
+        dest: /usr/local
+        remote_src: true
+    - name: Remove Go tarball
+      ansible.builtin.file:
+        path: "/tmp/go{{ dev_toolchain_go_version }}.linux-amd64.tar.gz"
+        state: absent
+
+- name: Symlink go/gofmt into /usr/local/bin
+  ansible.builtin.file:
+    src: "/usr/local/go/bin/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    state: link
+  loop: [go, gofmt]
+
+# --- uv (official installer, system-wide) ---------------------------------
+- name: Install uv
+  ansible.builtin.shell: >-
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+  environment:
+    UV_INSTALL_DIR: /usr/local/bin
+    UV_NO_MODIFY_PATH: "1"
+  args:
+    creates: /usr/local/bin/uv
+
+# --- Rust (rustup, per-user) ----------------------------------------------
+- name: Install Rust via rustup for {{ dev_toolchain_user }}
+  ansible.builtin.shell: >-
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs
+    | sh -s -- -y --profile minimal --default-toolchain stable
+      --component clippy,rustfmt
+  become: true
+  become_user: "{{ dev_toolchain_user }}"
+  args:
+    creates: "/home/{{ dev_toolchain_user }}/.cargo/bin/rustc"
+
+# --- Chrome (official .deb; avoids Ubuntu chromium snap transition) -------
+- name: Check for google-chrome
+  ansible.builtin.command: which google-chrome-stable
+  register: dev_toolchain_chrome
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install Google Chrome stable
+  when: dev_toolchain_chrome.rc != 0
+  block:
+    - name: Download Chrome .deb
+      ansible.builtin.get_url:
+        url: https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+        dest: /tmp/google-chrome-stable_current_amd64.deb
+        mode: "0644"
+    - name: Install Chrome .deb (registers its own apt repo for updates)
+      ansible.builtin.apt:
+        deb: /tmp/google-chrome-stable_current_amd64.deb
+    - name: Remove Chrome .deb
+      ansible.builtin.file:
+        path: /tmp/google-chrome-stable_current_amd64.deb
+        state: absent
+
+# --- Docker + groups --------------------------------------------------------
+- name: Enable and start docker
+  ansible.builtin.systemd:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Add {{ dev_toolchain_user }} to docker, kvm, plugdev groups
+  ansible.builtin.user:
+    name: "{{ dev_toolchain_user }}"
+    groups: [docker, kvm, plugdev]
+    append: true
+
+# --- Android SDK ------------------------------------------------------------
+- name: Create Android SDK directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ dev_toolchain_user }}"
+    group: "{{ dev_toolchain_user }}"
+    mode: "0755"
+  loop:
+    - "{{ dev_toolchain_android_home }}"
+    - "{{ dev_toolchain_android_home }}/cmdline-tools"
+
+- name: Check for sdkmanager
+  ansible.builtin.stat:
+    path: "{{ dev_toolchain_android_home }}/cmdline-tools/latest/bin/sdkmanager"
+  register: dev_toolchain_sdkmanager
+
+- name: Bootstrap Android cmdline-tools
+  when: not dev_toolchain_sdkmanager.stat.exists
+  become: true
+  become_user: "{{ dev_toolchain_user }}"
+  block:
+    - name: Download cmdline-tools zip (checksum-verified)
+      ansible.builtin.get_url:
+        url: "https://dl.google.com/android/repository/commandlinetools-linux-{{ dev_toolchain_android_cmdline_build }}_latest.zip"
+        dest: /tmp/commandlinetools-linux.zip
+        checksum: "sha256:{{ dev_toolchain_android_cmdline_sha256 }}"
+        mode: "0644"
+    - name: Extract cmdline-tools
+      ansible.builtin.unarchive:
+        src: /tmp/commandlinetools-linux.zip
+        dest: "{{ dev_toolchain_android_home }}/cmdline-tools"
+        remote_src: true
+    - name: Move extracted tree to cmdline-tools/latest (sdkmanager layout)
+      ansible.builtin.command: >-
+        mv {{ dev_toolchain_android_home }}/cmdline-tools/cmdline-tools
+        {{ dev_toolchain_android_home }}/cmdline-tools/latest
+      args:
+        creates: "{{ dev_toolchain_android_home }}/cmdline-tools/latest/bin/sdkmanager"
+    - name: Remove cmdline-tools zip
+      ansible.builtin.file:
+        path: /tmp/commandlinetools-linux.zip
+        state: absent
+
+- name: Accept Android SDK licences
+  ansible.builtin.shell: >-
+    yes | {{ dev_toolchain_android_home }}/cmdline-tools/latest/bin/sdkmanager
+    --sdk_root={{ dev_toolchain_android_home }} --licenses
+  become: true
+  become_user: "{{ dev_toolchain_user }}"
+  environment:
+    JAVA_HOME: /usr/lib/jvm/java-21-openjdk-amd64
+  register: dev_toolchain_licenses
+  changed_when: "'All SDK package licenses accepted' in dev_toolchain_licenses.stdout"
+
+- name: Check installed Android SDK components
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: dev_toolchain_android_components
+  loop:
+    - "{{ dev_toolchain_android_home }}/platform-tools/adb"
+    - "{{ dev_toolchain_android_home }}/emulator/emulator"
+    - "{{ dev_toolchain_android_home }}/platforms/android-{{ dev_toolchain_android_api }}"
+    - "{{ dev_toolchain_android_home }}/build-tools/{{ dev_toolchain_android_build_tools }}"
+    - "{{ dev_toolchain_android_home }}/system-images/android-{{ dev_toolchain_android_api }}/google_apis/x86_64"
+
+- name: Install Android SDK components (platform-tools, emulator, platform, build-tools, system image)
+  ansible.builtin.command: >-
+    {{ dev_toolchain_android_home }}/cmdline-tools/latest/bin/sdkmanager
+    --sdk_root={{ dev_toolchain_android_home }}
+    "platform-tools" "emulator"
+    "platforms;android-{{ dev_toolchain_android_api }}"
+    "build-tools;{{ dev_toolchain_android_build_tools }}"
+    "{{ dev_toolchain_android_system_image }}"
+  become: true
+  become_user: "{{ dev_toolchain_user }}"
+  environment:
+    JAVA_HOME: /usr/lib/jvm/java-21-openjdk-amd64
+  when: dev_toolchain_android_components.results | selectattr('stat.exists', 'equalto', false) | list | length > 0
+
+- name: Create AVD {{ dev_toolchain_android_avd_name }} if missing
+  ansible.builtin.shell: >-
+    echo no | {{ dev_toolchain_android_home }}/cmdline-tools/latest/bin/avdmanager
+    create avd -n {{ dev_toolchain_android_avd_name }}
+    -k "{{ dev_toolchain_android_system_image }}" --force
+  become: true
+  become_user: "{{ dev_toolchain_user }}"
+  environment:
+    JAVA_HOME: /usr/lib/jvm/java-21-openjdk-amd64
+    ANDROID_HOME: "{{ dev_toolchain_android_home }}"
+  args:
+    creates: "/home/{{ dev_toolchain_user }}/.android/avd/{{ dev_toolchain_android_avd_name }}.avd/config.ini"
+
+# --- Shell environment + verify script --------------------------------------
+- name: Install /etc/profile.d/dev-toolchain.sh
+  ansible.builtin.copy:
+    dest: /etc/profile.d/dev-toolchain.sh
+    mode: "0644"
+    content: |
+      # Managed by Ansible role dev_toolchain.
+      export ANDROID_HOME={{ dev_toolchain_android_home }}
+      export ANDROID_SDK_ROOT={{ dev_toolchain_android_home }}
+      export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+      export JAVA17_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+      export JAVA21_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+      export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:/usr/local/go/bin:$HOME/.cargo/bin:$HOME/go/bin:$PATH"
+
+- name: Install verify-toolchain script
+  ansible.builtin.copy:
+    src: verify-toolchain.sh
+    dest: /usr/local/bin/verify-toolchain
+    mode: "0755"

@@ -1,0 +1,64 @@
+---
+# User that owns per-user toolchains (rustup, AVDs) and group memberships.
+dev_toolchain_user: muse
+
+# Node: current LTS major, via NodeSource apt repo (updates with apt).
+dev_toolchain_node_major: "26"
+
+# Go: official tarball, pinned. Bump version + sha256 together
+# (checksums published at https://go.dev/dl/).
+dev_toolchain_go_version: "1.27.5"
+dev_toolchain_go_sha256: "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+
+# Android SDK: cmdline-tools bootstrap zip pinned; sdkmanager installs the rest.
+dev_toolchain_android_cmdline_build: "15859902"
+dev_toolchain_android_cmdline_sha256: "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583"
+dev_toolchain_android_home: /opt/android-sdk
+dev_toolchain_android_api: "35"
+dev_toolchain_android_build_tools: "35.0.0"
+dev_toolchain_android_system_image: "system-images;android-35;google_apis;x86_64"
+dev_toolchain_android_avd_name: muse_api35
+
+dev_toolchain_apt_packages:
+  # C/C++ build
+  - build-essential
+  - clang
+  - cmake
+  - ninja-build
+  - pkg-config
+  - gdb
+  # VCS / CLI
+  - git
+  - gh
+  - curl
+  - wget
+  - unzip
+  - zip
+  - jq
+  - ripgrep
+  - fd-find
+  - bat
+  - tmux
+  - neovim
+  - htop
+  - tree
+  # Python
+  - python3
+  - python3-pip
+  - python3-venv
+  - python3-dev
+  - pipx
+  # JDKs (21 is the default via update-alternatives; 17 kept for AGP/tooling)
+  - openjdk-17-jdk
+  - openjdk-21-jdk
+  # Docker (Ubuntu packaging; compose v2 + buildx plugins)
+  - docker.io
+  - docker-compose-v2
+  - docker-buildx
+  # Emulator / Chrome runtime deps commonly missing on minimal images
+  - libgl1
+  - libpulse0
+  - libnss3
+  - ca-certificates
+  - gnupg
+  - software-properties-common

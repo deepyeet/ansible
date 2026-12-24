@@ -33,7 +33,24 @@ all:
         -o BatchMode=yes
         -o ServerAliveInterval=30
         -o ServerAliveCountMax=3
+    # Hyper-V Ubuntu 24.04 dev VM: Tailscale SSH as user muse through
+    # the tailnet tunnel proxy (same pattern as ds223j_muse above).
+    # Export tunnel_proxy before running plays against it.
+    muse_vm:
+      ansible_host: 100.106.237.39
+      ansible_user: muse
+      ansible_python_interpreter: /usr/bin/python3
+      ansible_ssh_private_key_file: /home/hatch/.ssh/id_ed25519
+      ansible_ssh_common_args: >-
+        -o ProxyCommand="python3 /home/hatch/workspace/bin/tunnel-proxy-cmd.py %h %p"
+        -o StrictHostKeyChecking=accept-new
+        -o BatchMode=yes
+        -o ServerAliveInterval=30
+        -o ServerAliveCountMax=3
   children:
+    dev_vm:
+      hosts:
+        muse_vm: {}
     monolith:
       hosts:
         pi4_2020: {}
