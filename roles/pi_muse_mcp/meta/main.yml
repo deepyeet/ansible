@@ -1,0 +1,8 @@
+---
+galaxy_info:
+  author: deepyeet
+  description: pi-muse-mcp binary, config and user unit on Pi
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms: [{name: Debian, versions: [trixie]}]
+dependencies: []

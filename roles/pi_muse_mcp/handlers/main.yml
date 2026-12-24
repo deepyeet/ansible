@@ -1,0 +1,7 @@
+---
+- name: Restart pi-muse-mcp user service
+  ansible.builtin.command:
+    argv: [systemctl, --user, restart, pi-muse-mcp]
+  become: true
+  become_user: "{{ pi_muse_mcp_user }}"
+  when: not ansible_check_mode

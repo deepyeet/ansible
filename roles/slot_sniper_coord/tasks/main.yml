@@ -39,20 +39,33 @@
       changed_when: false
       check_mode: false
 
-    - name: Check owner-placed source checkout exists
-      ansible.builtin.stat:
-        path: "{{ slot_sniper_coord_source_dir }}/Dockerfile"
-      register: slot_sniper_source_dockerfile
-
-    - name: Refuse to build without owner-placed source
+    - name: Validate source pin and vault deploy key
       ansible.builtin.assert:
         that:
-          - slot_sniper_source_dockerfile.stat.exists
-        fail_msg: >-
-          No Dockerfile at {{ slot_sniper_coord_source_dir }}. Place
-          the slot-sniper-go source there (owner side) before
-          enabling; the role never builds from the agent's copy.
-
+          - slot_sniper_coord_repo_commit is match('^[0-9a-f]{40}$')
+          - vault_slot_sniper_deploy_key | default("") | length > 100
+        fail_msg: "Set slot_sniper_coord_repo_commit (40-char) and vault deploy key."
+      no_log: true
+    - name: Stack dir for deploy key
+      ansible.builtin.file: {path: "{{ slot_sniper_coord_stack_dir }}", state: directory, owner: root, group: root, mode: '0700'}
+    - name: Install vault deploy key
+      ansible.builtin.copy:
+        content: "{{ vault_slot_sniper_deploy_key }}"
+        dest: "{{ slot_sniper_coord_repo_key_file }}"
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+      when: not ansible_check_mode
+    - name: Clone pinned source
+      ansible.builtin.git:
+        repo: "{{ slot_sniper_coord_repo_url }}"
+        dest: "{{ slot_sniper_coord_source_dir }}"
+        version: "{{ slot_sniper_coord_repo_commit }}"
+        key_file: "{{ slot_sniper_coord_repo_key_file }}"
+        accept_hostkey: true
+        force: true
+      when: not ansible_check_mode
     - name: Ensure stack directory exists (root-owned, nothing under any home)
       ansible.builtin.file:
         path: "{{ slot_sniper_coord_stack_dir }}"
@@ -84,24 +97,13 @@
         - tsnet
         - backups
 
-    - name: Check base Docker seccomp profile is placed
-      ansible.builtin.stat:
-        path: "{{ slot_sniper_coord_seccomp_base }}"
-      register: slot_sniper_seccomp_base
-
-    - name: Refuse to start without the base seccomp profile
-      ansible.builtin.assert:
-        that:
-          - slot_sniper_seccomp_base.stat.exists
-        fail_msg: >-
-          {{ slot_sniper_coord_seccomp_base }} is missing. Place
-          Docker's default seccomp profile matching the Pi's engine
-          version there (moby/profiles seccomp/default.json at the
-          matching tag). Without the derived adjtimex allow, the
-          coordinator's clock-sync check gets EPERM and every lease
-          claim fails closed; CAP_SYS_TIME is not an acceptable
-          substitute.
-
+    - name: Install vendored Docker seccomp base (engine 29.1.3)
+      ansible.builtin.copy:
+        src: seccomp/default.json
+        dest: "{{ slot_sniper_coord_seccomp_base }}"
+        owner: root
+        group: root
+        mode: '0644'
     - name: Derive seccomp profile (default + adjtimex allow)
       ansible.builtin.script:
         cmd: >-

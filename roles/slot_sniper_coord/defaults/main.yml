@@ -22,7 +22,11 @@ slot_sniper_coord_image_tag: "0.0.0-prep"
 # The agent's ~/workspace copy on the Pi is deliberately NOT the
 # build source: what runs as coordinator must be what the owner
 # placed on the owner side.
-slot_sniper_coord_source_dir: "/home/{{ ansible_user }}/src/slot-sniper-go"
+slot_sniper_coord_source_dir: "/srv/slot-sniper/src"
+slot_sniper_coord_repo_url: "git@github.com:deepyeet/slot-sniper-go.git"
+slot_sniper_coord_repo_commit: ""
+slot_sniper_coord_repo_key_file: "/srv/slot-sniper/deploy_key"
+# vault_slot_sniper_deploy_key: PEM, vault only
 
 # Stack + state live root-owned under /srv (deviation from
 # torrenter's ~/ansible_docker pattern, deliberate): nothing
@@ -104,4 +108,4 @@ slot_sniper_coord_backup_retain_days: 14
 # no_log, diff suppressed) and force-recreates the container on
 # change. Capture current Pi files into vault before enabling,
 # and re-capture after any ctl policy apply (see README drift).
-slot_sniper_coord_manage_config: false
+slot_sniper_coord_manage_config: true

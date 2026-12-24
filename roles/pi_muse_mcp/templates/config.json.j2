@@ -1,0 +1,5 @@
+{
+  "token_sha256": "{{ vault_pi_muse_mcp_token_sha256 }}",
+  "allowed_callers": {{ pi_muse_mcp_allowed_callers | to_json }},
+  "audit_log": "/home/{{ pi_muse_mcp_user }}/.local/state/pi-muse-mcp/audit.jsonl"
+}

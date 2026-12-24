@@ -1,0 +1,9 @@
+---
+- name: Manage pi-muse-mcp on Pi
+  hosts: monolith
+  become: true
+  vars:
+    pi_muse_mcp_enabled: true
+  roles:
+    - role: pi_muse_mcp
+      tags: [pi_muse_mcp]

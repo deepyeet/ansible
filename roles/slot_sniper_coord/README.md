@@ -110,3 +110,5 @@ not delete anything. Full removal, owner-run on the Pi:
 `state/` dir still needs a manual `rm -rf` decision), remove the
 backup cron entry, revert the ansible merge, and delete the
 `ss-coord` node + tag grants in the Tailscale console.
+
+Source/seccomp recreation: role clones pinned slot_sniper_coord_repo_commit from deepyeet/slot-sniper-go via vault deploy key to /srv/slot-sniper/src; seccomp base vendored files/seccomp/default.json sha256 01536f1d1df938ae611eba20d6349e0de7a99b6ecdee1549427a0b01b8301e28 (Docker 29.1.3). Config vault-managed by default.
