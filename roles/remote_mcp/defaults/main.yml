@@ -9,6 +9,8 @@ remote_mcp_binary: "/usr/local/bin/remote-mcp"
 # SHA256 hash only, never plaintext), read_write_paths, and
 # optionally uid (omit to keep the account's uid), hardening
 # (strict|dev, default strict), disabled_tools, desktop_socket,
-# environment, legacy_migration (default true).
+# environment, legacy_migration (default true), code_index/lsp
+# (config blocks, only when set), remove_dropins (stale unit
+# drop-in filenames to delete).
 remote_mcp_instances: []
 # vault_remote_mcp_deploy_key: PEM, vault only

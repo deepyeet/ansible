@@ -11,7 +11,10 @@ Tailnet hostname/tag defaults stay pi-muse / tag:pi-muse: enrollment
 identity, rename separately with ACL change if wanted.
 Empty target + ansible + vault recreates except tsnet enrollment state
 (one-time auth key, owner) and token itself (vault of client).
-Upgrade: bump remote_mcp_repo_commit, re-run.
+Upgrade: bump remote_mcp_repo_commit, re-run. Pin is a full commit
+SHA by design (immutable, exact artifact naming/rollback); a release
+tag would be mutable unless protected and needs role changes to the
+40-hex validation, so tags are not used.
 
 Multi-instance: remote_mcp_instances list in group_vars (role default
 is empty). Each instance: own user, tsnet hostname/tag, caller
@@ -28,4 +31,8 @@ disabled_tools, desktop_socket (forwarded at /desktop/ by
 remote-mcp; written to config only when set, so older binaries that
 reject unknown keys still start), environment (unit Environment=
 lines), legacy_migration (default true; false skips the old
-pi-muse-mcp stop/migrate/remove steps on fresh machines).
+pi-muse-mcp stop/migrate/remove steps on fresh machines),
+code_index/lsp (config blocks written only when set; LSP server
+binaries themselves are not installed by this role),
+remove_dropins (stale remote-mcp.service.d filenames deleted so a
+manual ExecStart override cannot shadow the pinned binary).

@@ -51,6 +51,9 @@ VM_INSTANCE = {
     "desktop_socket": "/run/user/1000/deskgw/desktop.sock",
     "environment": {"DISPLAY": ":90"},
     "legacy_migration": False,
+    "remove_dropins": ["10-tags.conf", "20-wave.conf"],
+    "code_index": {"enabled": True},
+    "lsp": {"enabled": True, "max_instances": 2},
 }
 
 
@@ -84,6 +87,24 @@ class RemoteMcpRoleTests(unittest.TestCase):
         self.assertEqual(
             text.count("instance.legacy_migration | default(true)"), 3)
 
+    def test_dropin_removal_and_vm_pin(self):
+        text = (ROOT / "roles/remote_mcp/tasks/instance.yml").read_text()
+        self.assertIn("instance.remove_dropins | default([])", text)
+        self.assertIn("remote_mcp_dropins.changed", text)
+        group = yaml.safe_load(
+            (ROOT / "group_vars/juju_vm/vars.yml").read_text())
+        pin = group["remote_mcp_repo_commit"]
+        self.assertRegex(pin, r"^[0-9a-f]{40}$")
+        defaults = yaml.safe_load(
+            (ROOT / "roles/remote_mcp/defaults/main.yml").read_text())
+        # VM pin moves independently of the Pi role-default pin.
+        self.assertNotEqual(pin, defaults["remote_mcp_repo_commit"])
+        instance = group["remote_mcp_instances"][0]
+        self.assertTrue(instance["code_index"]["enabled"])
+        self.assertTrue(instance["lsp"]["enabled"])
+        self.assertEqual(instance["remove_dropins"],
+                         ["10-tags.conf", "20-wave.conf"])
+
     def test_main_no_role_wide_token_assert_gotoolchain(self):
         text = (ROOT / "roles/remote_mcp/tasks/main.yml").read_text()
         self.assertNotIn("vault_remote_mcp_token_sha256 | default", text)
@@ -115,6 +136,9 @@ class RemoteMcpRoleTests(unittest.TestCase):
                       config)
         self.assertIn('"desktop_socket": '
                       '"/run/user/1000/deskgw/desktop.sock"', config)
+        self.assertIn('"code_index": {"enabled": true}', config)
+        self.assertIn('"lsp": {"enabled": true, "max_instances": 2}',
+                      config)
 
     @unittest.skipUnless(
         __import__("importlib").util.find_spec("jinja2"),
@@ -125,6 +149,8 @@ class RemoteMcpRoleTests(unittest.TestCase):
                         PI_INSTANCE)
         self.assertNotIn("disabled_tools", config)
         self.assertNotIn("desktop_socket", config)
+        self.assertNotIn("code_index", config)
+        self.assertNotIn('"lsp"', config)
 
 
 if __name__ == "__main__":

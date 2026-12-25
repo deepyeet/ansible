@@ -7,7 +7,9 @@
 agent_desktop_user: muse
 # VM pins (B2): Pi role-default pins do not move.
 agent_desktop_deskgw_commit: "ea4b4355c55ad131dfbee6349a9b8ca999a1c207"
-remote_mcp_repo_commit: "51b82c38a9f2321af3dce883b7748da9086727d3"
+# Bumped 2026-12-25 to live main (latency/atomic/streaming/index/LSP wave);
+# commit pin kept over a tag: immutable and exact, tag would need role changes.
+remote_mcp_repo_commit: "39531c10a801a884743802cd96dac663bce2489f"
 remote_mcp_instances:
   - user: muse
     hostname: juju-vm-mcp
@@ -28,3 +30,23 @@ remote_mcp_instances:
       DISPLAY: ":90"
       XAUTHORITY: "/run/user/1000/agent-xserver/Xauthority"
     legacy_migration: false
+    # Manual 2026-12-25 wave install reconciled: config blocks below match
+    # live config.json; stale ExecStart drop-ins (pointing at
+    # ~/.local/bin) are removed so the unit runs the pinned
+    # /usr/local/bin binary. LSP server binaries under ~/.local are
+    # not yet Ansible-managed.
+    remove_dropins: [10-tags.conf, 20-wave.conf]
+    code_index:
+      enabled: true
+    lsp:
+      enabled: true
+      allowed_roots:
+        - /home/muse/workspace/dev/repos
+        - /home/muse/workspace/dev/worktrees
+      max_instances: 2
+      idle_timeout_seconds: 600
+      max_rss_mb: 1536
+      servers:
+        go: /home/muse/.local/bin/gopls
+        python: /home/muse/.local/lib/lsp/node_modules/.bin/basedpyright-langserver
+        typescript: /home/muse/.local/lib/lsp/node_modules/.bin/tsc

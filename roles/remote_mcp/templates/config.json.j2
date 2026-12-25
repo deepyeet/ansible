@@ -3,5 +3,7 @@
   "allowed_callers": {{ instance.allowed_callers | to_json }}{% if instance.disabled_tools | default([]) %},
   "disabled_tools": {{ instance.disabled_tools | to_json }}{% endif %}{% if instance.desktop_socket | default('') %},
   "desktop_socket": {{ instance.desktop_socket | to_json }}{% endif %},
-  "audit_log": "/home/{{ instance.user }}/.local/state/remote-mcp/audit.jsonl"
+  "audit_log": "/home/{{ instance.user }}/.local/state/remote-mcp/audit.jsonl"{% if instance.code_index | default({}) %},
+  "code_index": {{ instance.code_index | to_json }}{% endif %}{% if instance.lsp | default({}) %},
+  "lsp": {{ instance.lsp | to_json }}{% endif %}
 }
