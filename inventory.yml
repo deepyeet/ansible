@@ -37,8 +37,7 @@ all:
     # the tailnet tunnel proxy (same pattern as ds223j_muse above).
     # Export tunnel_proxy before running plays against it.
     juju_vm:
-      # Tailnet machine name still muse-vm pending admin-console rename to juju-vm; IP stable for this node.
-      ansible_host: 100.106.237.39
+      ansible_host: juju-vm
       # root via Tailscale SSH (M3): muse must NOT have sudo, else
       # dev-hardening MCP exec is root.
       ansible_user: root
