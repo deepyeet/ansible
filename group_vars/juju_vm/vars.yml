@@ -7,9 +7,9 @@
 agent_desktop_user: muse
 # VM pins (B2): Pi role-default pins do not move.
 agent_desktop_deskgw_commit: "ea4b4355c55ad131dfbee6349a9b8ca999a1c207"
-# Bumped 2026-12-25 to live main (latency/atomic/streaming/index/LSP wave);
+# Bumped 2026-12-26 to live main (document pack + friction2 F1-F5 merge);
 # commit pin kept over a tag: immutable and exact, tag would need role changes.
-remote_mcp_repo_commit: "39531c10a801a884743802cd96dac663bce2489f"
+remote_mcp_repo_commit: "898dc127e8dc3f74d394a9fe48e00ceb3ce61347"
 remote_mcp_instances:
   - user: muse
     hostname: juju-vm-mcp
