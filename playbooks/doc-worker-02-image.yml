@@ -1,0 +1,13 @@
+---
+# U2.1b play 02: build the document worker image in rootless
+# Docker and fetch/verify models. Private local build; the image
+# is never pushed. Source tree must be the pinned clean commit.
+- name: Doc worker image build and models
+  hosts: juju_vm
+  become: true
+  tasks:
+    - name: Image and models
+      ansible.builtin.include_role:
+        name: remote_mcp_doc_pack
+        tasks_from: image
+      tags: [doc_pack_image]

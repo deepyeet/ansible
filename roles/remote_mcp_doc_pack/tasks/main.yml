@@ -1,0 +1,7 @@
+---
+- name: Doc-pack is applied via its three plays, not as a bare role
+  ansible.builtin.fail:
+    msg: >-
+      Run playbooks/doc-worker-01-host-prereqs.yml,
+      doc-worker-02-image.yml, doc-worker-03-worker.yml in order
+      (--check --diff first).

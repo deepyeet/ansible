@@ -1,0 +1,23 @@
+---
+# U2.1b play 01: rootless Docker host prerequisites on juju-vm.
+# Privileged; owner gate G-2 approved. Always --check --diff first.
+#   export tunnel_proxy="${HTTPS_PROXY%:*}:3130"
+#   ansible-playbook playbooks/doc-worker-01-host-prereqs.yml --check --diff
+#   ansible-playbook playbooks/doc-worker-01-host-prereqs.yml
+# Rollback is documented in roles/remote_mcp_doc_pack/tasks/prereqs.yml.
+- name: Doc worker host prerequisites (rootless Docker)
+  hosts: juju_vm
+  become: true
+  vars:
+    docker_rootless_users: [muse]
+    docker_rootless_install_packages: false
+  tasks:
+    - name: Host prerequisites
+      ansible.builtin.include_role:
+        name: remote_mcp_doc_pack
+        tasks_from: prereqs
+      tags: [doc_pack_prereqs]
+    - name: Rootless Docker setup tool and user service
+      ansible.builtin.include_role:
+        name: docker_rootless
+      tags: [docker_rootless]

@@ -1,0 +1,138 @@
+---
+# Play 01 (privileged): rootless Docker host prerequisites.
+# Owner gate G-2 approved; always run --check --diff first.
+# Rollback: apt remove uidmap slirp4netns fuse-overlayfs
+# docker-ce-rootless-extras; rm /etc/apt/sources.list.d/docker.sources
+# /etc/apt/keyrings/docker.asc
+# /etc/systemd/system/user@.service.d/delegate.conf; remove the
+# subuid/subgid lines added for the user; systemctl --user disable
+# --now docker (as the user). Nothing here touches the rootful
+# daemon or grants the user sudo/docker-group access.
+- name: Validate doc-pack user
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ doc_pack_user }}"
+
+- name: Docker apt keyring directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Docker apt signing key (checksum pinned)
+  ansible.builtin.get_url:
+    url: "{{ doc_pack_docker_gpg_url }}"
+    dest: /etc/apt/keyrings/docker.asc
+    checksum: "sha256:{{ doc_pack_docker_gpg_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Docker apt repository (rootless extras only)
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: [deb]
+    uris: https://download.docker.com/linux/ubuntu
+    suites: ["{{ ansible_facts['distribution_release'] }}"]
+    components: [stable]
+    architectures: ["{{ 'amd64' if ansible_facts['architecture'] == 'x86_64' else 'arm64' }}"]
+    signed_by: /etc/apt/keyrings/docker.asc
+    state: present
+  register: doc_pack_docker_repo
+
+- name: Refresh apt cache after repository change
+  ansible.builtin.apt:
+    update_cache: true
+  when: doc_pack_docker_repo.changed and not ansible_check_mode
+
+# In check mode on a fresh host the repository file does not exist
+# yet, so apt cannot resolve docker-ce-rootless-extras; report the
+# prediction instead of failing the dry run.
+- name: Rootless Docker host packages (check-mode prediction)
+  ansible.builtin.debug:
+    msg: >-
+      would install uidmap slirp4netns fuse-overlayfs
+      dbus-user-session
+      docker-ce-rootless-extras={{ doc_pack_docker_extras_version }}
+      after adding the Docker repository
+  when: ansible_check_mode and doc_pack_docker_repo.changed
+
+- name: Rootless Docker host packages
+  ansible.builtin.apt:
+    name:
+      - uidmap
+      - slirp4netns
+      - fuse-overlayfs
+      - dbus-user-session
+      - "docker-ce-rootless-extras={{ doc_pack_docker_extras_version }}"
+    state: present
+    update_cache: false
+  when: not (ansible_check_mode and doc_pack_docker_repo.changed)
+
+- name: Check existing subuid/subgid ranges
+  ansible.builtin.shell: |
+    grep -c "^{{ doc_pack_user }}:" /etc/subuid /etc/subgid || true
+  register: doc_pack_subid
+  changed_when: false
+  check_mode: false
+
+- name: Add subuid range if absent (existing ranges are preserved)
+  ansible.builtin.lineinfile:
+    path: /etc/subuid
+    line: "{{ doc_pack_user }}:{{ doc_pack_subid_start }}:{{ doc_pack_subid_count }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  when: doc_pack_subid.stdout_lines[0] is match('.*:0$')
+
+- name: Add subgid range if absent (existing ranges are preserved)
+  ansible.builtin.lineinfile:
+    path: /etc/subgid
+    line: "{{ doc_pack_user }}:{{ doc_pack_subid_start }}:{{ doc_pack_subid_count }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  when: doc_pack_subid.stdout_lines[1] is match('.*:0$')
+
+- name: cgroup delegation drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/user@.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Takes effect at the next user-manager restart; this play does not
+# restart user@<uid> (that would kill the user's live services).
+# cpu/memory/pids are already delegated on the target, which is
+# what the worker limits need; io/cpuset join on next restart.
+- name: cgroup delegation for user managers
+  ansible.builtin.copy:
+    content: |
+      [Service]
+      Delegate=cpu cpuset io memory pids
+    dest: /etc/systemd/system/user@.service.d/delegate.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: doc_pack_delegate
+
+- name: Reload systemd after delegation change
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: doc_pack_delegate.changed and not ansible_check_mode
+
+- name: Enable linger for doc-pack user
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, "{{ doc_pack_user }}"]
+    creates: "/var/lib/systemd/linger/{{ doc_pack_user }}"
+
+- name: Ensure user manager is running
+  ansible.builtin.systemd:
+    name: "user@{{ getent_passwd[doc_pack_user][1] }}.service"
+    state: started
+  when: not ansible_check_mode

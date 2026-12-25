@@ -50,3 +50,12 @@ remote_mcp_instances:
         go: /home/muse/.local/bin/gopls
         python: /home/muse/.local/lib/lsp/node_modules/.bin/basedpyright-langserver
         typescript: /home/muse/.local/lib/lsp/node_modules/.bin/tsc
+# Document worker (U2.1b): image built from this pinned source
+# commit; document access stays disabled/off until U2.7 rollout.
+doc_pack_source_commit: "73089fe794aedbaaee207d7a7f4c87eb8778a614"
+doc_pack_include_ghostscript: "0"
+doc_pack_enabled: false
+doc_pack_deployment_profile: "off"
+doc_pack_default_document_access: "off"
+doc_pack_loopback_document_access: "off"
+doc_pack_principal_access: []

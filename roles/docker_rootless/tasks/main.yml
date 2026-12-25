@@ -13,6 +13,7 @@
           - docker-ce-rootless-extras
         state: present
       become: true
+      when: docker_rootless_install_packages | bool
 
     - name: Fetch passwd database for user details
       ansible.builtin.getent:
@@ -55,4 +56,5 @@
       loop: "{{ docker_rootless_users }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ getent_passwd[item][1] }}"
+      when: not ansible_check_mode
 

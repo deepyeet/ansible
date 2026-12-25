@@ -1,0 +1,7 @@
+---
+galaxy_info:
+  author: local
+  description: Rootless Docker document worker for remote-mcp (U2.1b)
+  license: MIT
+  min_ansible_version: "2.14"
+dependencies: []

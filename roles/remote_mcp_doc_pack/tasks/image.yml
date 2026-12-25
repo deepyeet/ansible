@@ -1,0 +1,175 @@
+---
+# Play 02 (unprivileged): build the worker image in rootless
+# Docker, fetch+verify models, record the image digest (with the
+# previous digest retained as rollback). Private local build only:
+# the image is never pushed to a registry.
+- name: Validate image inputs
+  ansible.builtin.assert:
+    that:
+      - doc_pack_source_commit is match('^[0-9a-f]{40}$')
+      - doc_pack_include_ghostscript in ["0", "1"]
+    fail_msg: "Pin doc_pack_source_commit (40 hex) and INCLUDE_GHOSTSCRIPT 0|1."
+
+- name: Resolve doc-pack uid
+  ansible.builtin.command:
+    argv: [id, -u, "{{ doc_pack_user }}"]
+  register: doc_pack_uid
+  changed_when: false
+  check_mode: false
+
+- name: Record doc-pack runtime paths
+  ansible.builtin.set_fact:
+    doc_pack_runtime: "/run/user/{{ doc_pack_uid.stdout | trim }}"
+    doc_pack_socket_dir: "/run/user/{{ doc_pack_uid.stdout | trim }}/remote-mcp/worker-sock"
+    doc_pack_image_tag: "u21b-{{ doc_pack_source_commit[:7] }}"
+
+- name: Verify source tree is the pinned clean commit
+  ansible.builtin.shell: |
+    set -eu
+    head=$(git -C "{{ doc_pack_source_dir }}" rev-parse HEAD)
+    [ "$head" = "{{ doc_pack_source_commit }}" ] || {
+      echo "source HEAD $head != pin {{ doc_pack_source_commit }}" >&2; exit 1; }
+    dirty=$(git -C "{{ doc_pack_source_dir }}" status --porcelain)
+    [ -z "$dirty" ] || { echo "source tree dirty: $dirty" >&2; exit 1; }
+    echo clean-pin
+  become: true
+  become_user: "{{ doc_pack_user }}"
+  changed_when: false
+  check_mode: false
+
+- name: Verify rootless Docker daemon
+  ansible.builtin.shell: |
+    docker info --format '{{ "{{json .SecurityOptions}}" }}' | grep -q rootless
+  become: true
+  become_user: "{{ doc_pack_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "{{ doc_pack_runtime }}"
+    DOCKER_HOST: "unix://{{ doc_pack_runtime }}/docker.sock"
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Docstore directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ doc_pack_user }}"
+    group: "{{ doc_pack_user }}"
+    mode: "0700"
+  loop:
+    - "{{ doc_pack_docstore }}"
+    - "{{ doc_pack_docstore }}/artifacts"
+    - "{{ doc_pack_docstore }}/models"
+    - "{{ doc_pack_docstore }}/jobs"
+    - "{{ doc_pack_docstore }}/cache"
+
+- name: Fetch and verify models into the docstore
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ doc_pack_source_dir }}/deploy/doc-worker/models/fetch_models.py"
+      - --dest
+      - "{{ doc_pack_docstore }}/models"
+      - --include
+      - model
+  become: true
+  become_user: "{{ doc_pack_user }}"
+  register: doc_pack_fetch
+  changed_when: "'downloaded' in doc_pack_fetch.stdout"
+  when: not ansible_check_mode
+
+- name: Verify models offline against the manifest
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ doc_pack_source_dir }}/deploy/doc-worker/models/fetch_models.py"
+      - --dest
+      - "{{ doc_pack_docstore }}/models"
+      - --include
+      - model
+      - --verify-only
+  become: true
+  become_user: "{{ doc_pack_user }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Build worker image (amd64, private local only)
+  ansible.builtin.command:
+    argv:
+      - docker
+      - buildx
+      - build
+      - --platform
+      - linux/amd64
+      - -f
+      - deploy/doc-worker/Dockerfile
+      - --build-arg
+      - "INCLUDE_GHOSTSCRIPT={{ doc_pack_include_ghostscript }}"
+      - -t
+      - "{{ doc_pack_image_name }}:{{ doc_pack_image_tag }}"
+      - .
+    chdir: "{{ doc_pack_source_dir }}"
+  become: true
+  become_user: "{{ doc_pack_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "{{ doc_pack_runtime }}"
+    DOCKER_HOST: "unix://{{ doc_pack_runtime }}/docker.sock"
+  async: 1800
+  poll: 15
+  register: doc_pack_build
+  changed_when: true
+  when: not ansible_check_mode
+
+- name: Inspect built image
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - "{{ doc_pack_image_name }}:{{ doc_pack_image_tag }}"
+      - --format
+      - "{{ '{{.Id}} {{.Architecture}} {{.Os}}' }}"
+  become: true
+  become_user: "{{ doc_pack_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "{{ doc_pack_runtime }}"
+    DOCKER_HOST: "unix://{{ doc_pack_runtime }}/docker.sock"
+  register: doc_pack_image_inspect
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Assert amd64 image
+  ansible.builtin.assert:
+    that: doc_pack_image_inspect.stdout is match('^sha256:[0-9a-f]{64} amd64 linux$')
+    fail_msg: "Built image is not linux/amd64: {{ doc_pack_image_inspect.stdout }}"
+  when: not ansible_check_mode
+
+- name: Record image digest with rollback
+  ansible.builtin.shell: |
+    python3 - <<'PYEOF'
+    import json, pathlib
+    state = pathlib.Path("{{ doc_pack_state_file }}")
+    prev = {}
+    if state.exists():
+        prev = json.loads(state.read_text())
+    digest = "{{ doc_pack_image_inspect.stdout.split()[0] }}"
+    record = {
+        "image": "{{ doc_pack_image_name }}",
+        "tag": "{{ doc_pack_image_tag }}",
+        "digest": digest,
+        "source_commit": "{{ doc_pack_source_commit }}",
+        "include_ghostscript": "{{ doc_pack_include_ghostscript }}",
+        "rollback_digest": prev.get("digest") if prev.get("digest") != digest else prev.get("rollback_digest"),
+    }
+    state.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = state.with_suffix(".tmp")
+    tmp.write_text(json.dumps(record, indent=2) + "\n")
+    tmp.chmod(0o600)
+    tmp.replace(state)
+    print(digest)
+    PYEOF
+  become: true
+  become_user: "{{ doc_pack_user }}"
+  register: doc_pack_digest
+  changed_when: true
+  when: not ansible_check_mode

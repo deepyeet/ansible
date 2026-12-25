@@ -1,0 +1,22 @@
+[Unit]
+Description=remote-mcp document worker (rootless Docker, profile {{ doc_pack_profile }})
+After=docker.service
+Requires=docker.service
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+Environment=DOCKER_HOST=unix://%t/docker.sock
+ExecStartPre=-/usr/bin/docker rm -f remote-mcp-doc-worker
+ExecStartPre=/bin/mkdir -p {{ doc_pack_socket_dir }}
+ExecStartPre=/bin/chmod 0700 {{ doc_pack_socket_dir }}
+ExecStartPre=-/bin/rm -f {{ doc_pack_socket_dir }}/doc-worker.sock
+ExecStart=/usr/bin/python3 {{ doc_pack_lib_dir }}/run_worker.py --image {{ doc_pack_image_name }}@{{ doc_pack_image_digest }} --name remote-mcp-doc-worker --profile {{ doc_pack_profile }} --heavy-slots {{ doc_pack_heavy_slots }} --light-slots {{ doc_pack_light_slots }} --memory {{ doc_pack_memory }} --cpus {{ doc_pack_cpus }} --pids-limit {{ doc_pack_pids_limit }} --artifacts-dir {{ doc_pack_docstore }}/artifacts --models-dir {{ doc_pack_docstore }}/models --jobs-dir {{ doc_pack_docstore }}/jobs --cache-dir {{ doc_pack_docstore }}/cache --socket-dir {{ doc_pack_socket_dir }}
+ExecStop=-/usr/bin/docker stop -t 10 remote-mcp-doc-worker
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

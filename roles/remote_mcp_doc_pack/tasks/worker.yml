@@ -1,0 +1,220 @@
+---
+# Play 03 (unprivileged): worker user unit + document_pack config.
+# Before the U2.7 rollout gate the worker service runs (socket
+# only, no document access) and the config block is explicitly
+# disabled/off. Rollback: systemctl --user disable --now
+# remote-mcp-doc-worker; restore config.json.prev-docpack over
+# config.json; systemctl --user restart remote-mcp.
+- name: Validate rollout gate vars
+  ansible.builtin.assert:
+    that:
+      - doc_pack_default_document_access in ["off", "read", "full"]
+      - doc_pack_loopback_document_access in ["off", "read", "full"]
+      - doc_pack_deployment_profile in ["off", "vm-doc", "pi-doc"]
+      - (doc_pack_enabled | bool) == (doc_pack_deployment_profile != "off")
+      - doc_pack_enabled | bool or doc_pack_default_document_access == "off"
+    fail_msg: "document_pack enabled/profile/access vars are inconsistent."
+
+- name: Resolve doc-pack uid
+  ansible.builtin.command:
+    argv: [id, -u, "{{ doc_pack_user }}"]
+  register: doc_pack_uid
+  changed_when: false
+  check_mode: false
+
+- name: Record doc-pack runtime paths
+  ansible.builtin.set_fact:
+    doc_pack_runtime: "/run/user/{{ doc_pack_uid.stdout | trim }}"
+    doc_pack_socket_dir: "/run/user/{{ doc_pack_uid.stdout | trim }}/remote-mcp/worker-sock"
+    doc_pack_profile: "{{ doc_pack_deployment_profile if doc_pack_deployment_profile != 'off' else 'vm-doc' }}"
+
+- name: Read recorded image digest
+  ansible.builtin.slurp:
+    src: "{{ doc_pack_state_file }}"
+  register: doc_pack_state_raw
+
+- name: Record image digest
+  ansible.builtin.set_fact:
+    doc_pack_image_digest: "{{ (doc_pack_state_raw.content | b64decode | from_json).digest }}"
+
+- name: Worker lib directory
+  ansible.builtin.file:
+    path: "{{ doc_pack_lib_dir }}"
+    state: directory
+    owner: "{{ doc_pack_user }}"
+    group: "{{ doc_pack_user }}"
+    mode: "0700"
+
+- name: Check worker lib directory exists (check-mode copy guard)
+  ansible.builtin.stat:
+    path: "{{ doc_pack_lib_dir }}"
+  register: doc_pack_lib_dir_stat
+
+- name: Install pinned launcher and helpers
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ doc_pack_lib_dir }}/{{ item.dest }}"
+    owner: "{{ doc_pack_user }}"
+    group: "{{ doc_pack_user }}"
+    mode: "0755"
+    remote_src: "{{ item.remote | default(false) }}"
+  loop:
+    - {src: "{{ doc_pack_source_dir }}/deploy/doc-worker/run_worker.py", dest: run_worker.py, remote: true}
+    - {src: merge_document_pack_config.py, dest: merge_document_pack_config.py}
+    - {src: doc_worker_smoke.py, dest: doc_worker_smoke.py}
+  register: doc_pack_lib
+  when: not ansible_check_mode or doc_pack_lib_dir_stat.stat.exists
+
+- name: Worker user unit
+  ansible.builtin.template:
+    src: remote-mcp-doc-worker.service.j2
+    dest: "/home/{{ doc_pack_user }}/.config/systemd/user/remote-mcp-doc-worker.service"
+    owner: "{{ doc_pack_user }}"
+    group: "{{ doc_pack_user }}"
+    mode: "0644"
+  register: doc_pack_unit
+
+- name: Merge document_pack config block (token preserved, never printed)
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ doc_pack_lib_dir }}/merge_document_pack_config.py"
+      - --config
+      - "{{ doc_pack_config }}"
+      - --block-json
+      - >-
+        {{ {
+          'config_version': 1,
+          'enabled': doc_pack_enabled | bool,
+          'deployment_profile': doc_pack_deployment_profile,
+          'default_document_access': doc_pack_default_document_access,
+          'loopback_document_access': doc_pack_loopback_document_access,
+          'principal_access': doc_pack_principal_access,
+          'artifact_visibility': 'principal',
+          'worker_socket': doc_pack_socket_dir + '/doc-worker.sock',
+          'docstore_dir': doc_pack_docstore,
+          'allowed_roots': ['/home/' + doc_pack_user + '/workspace/doc-inbox'],
+          'export_roots': ['/home/' + doc_pack_user + '/workspace/doc-export'],
+          'allow_hardlinks': false,
+          'max_input_bytes': 268435456,
+          'max_docstore_bytes': 16106127360,
+          'max_principal_bytes': 16106127360,
+          'max_job_output_bytes': 536870912,
+          'read_cache_ttl_minutes': 60,
+          'ephemeral_sensitive_ttl_minutes': 60,
+          'derivative_ttl_hours': 168,
+          'job_ttl_hours': 72,
+          'heavy_slots': doc_pack_heavy_slots,
+          'light_slots': doc_pack_light_slots,
+          'max_light_queue': 16,
+          'max_heavy_queue': 16,
+          'sync_timeout_ms': 25000,
+          'max_wait_ms': 20000,
+          'allow_ghostscript_fallback': false,
+          'enable_docling': false,
+          'enable_mineru': false,
+          'enable_semantic_search': false,
+          'enable_url_fetch': false
+        } | to_json }}
+  become: true
+  become_user: "{{ doc_pack_user }}"
+  register: doc_pack_config_merge
+  changed_when: doc_pack_config_merge.stdout is search('^changed$')
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Daemon reload, enable and start worker
+  ansible.builtin.shell: |
+    systemctl --user daemon-reload
+    systemctl --user enable remote-mcp-doc-worker
+    {% if doc_pack_unit.changed or doc_pack_lib.changed %}
+    systemctl --user restart remote-mcp-doc-worker
+    {% else %}
+    systemctl --user start remote-mcp-doc-worker
+    {% endif %}
+  become: true
+  become_user: "{{ doc_pack_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "{{ doc_pack_runtime }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Restart remote-mcp on config change
+  ansible.builtin.command:
+    argv: [systemctl, --user, restart, remote-mcp]
+  become: true
+  become_user: "{{ doc_pack_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "{{ doc_pack_runtime }}"
+  changed_when: true
+  when: not ansible_check_mode and doc_pack_config_merge.changed
+
+- name: Wait for worker socket
+  ansible.builtin.wait_for:
+    path: "{{ doc_pack_socket_dir }}/doc-worker.sock"
+    state: present
+    timeout: 60
+  when: not ansible_check_mode
+
+- name: Verify container invariants (run_worker --check)
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ doc_pack_lib_dir }}/run_worker.py"
+      - --image
+      - "{{ doc_pack_image_name }}@{{ doc_pack_image_digest }}"
+      - --name
+      - remote-mcp-doc-worker
+      - --profile
+      - "{{ doc_pack_profile }}"
+      - --heavy-slots
+      - "{{ doc_pack_heavy_slots }}"
+      - --light-slots
+      - "{{ doc_pack_light_slots }}"
+      - --memory
+      - "{{ doc_pack_memory }}"
+      - --cpus
+      - "{{ doc_pack_cpus }}"
+      - --pids-limit
+      - "{{ doc_pack_pids_limit }}"
+      - --artifacts-dir
+      - "{{ doc_pack_docstore }}/artifacts"
+      - --models-dir
+      - "{{ doc_pack_docstore }}/models"
+      - --jobs-dir
+      - "{{ doc_pack_docstore }}/jobs"
+      - --cache-dir
+      - "{{ doc_pack_docstore }}/cache"
+      - --socket-dir
+      - "{{ doc_pack_socket_dir }}"
+      - --check
+      - remote-mcp-doc-worker
+  become: true
+  become_user: "{{ doc_pack_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "{{ doc_pack_runtime }}"
+    DOCKER_HOST: "unix://{{ doc_pack_runtime }}/docker.sock"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Socket smoke (hello/health/cancel/secret sentinel)
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ doc_pack_lib_dir }}/doc_worker_smoke.py"
+      - --socket
+      - "{{ doc_pack_socket_dir }}/doc-worker.sock"
+      - --expect-digest
+      - "{{ doc_pack_image_digest }}"
+      - --expect-profile
+      - "{{ doc_pack_profile }}"
+  become: true
+  become_user: "{{ doc_pack_user }}"
+  register: doc_pack_smoke
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Smoke result
+  ansible.builtin.debug:
+    msg: "{{ doc_pack_smoke.stdout }}"
+  when: not ansible_check_mode

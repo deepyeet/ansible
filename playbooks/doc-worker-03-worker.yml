@@ -1,0 +1,13 @@
+---
+# U2.1b play 03: worker user unit + document_pack config.
+# The worker service runs socket-only; document access stays
+# disabled/off until the U2.7 rollout gate flips the group vars.
+- name: Doc worker unit and config
+  hosts: juju_vm
+  become: true
+  tasks:
+    - name: Worker unit and config
+      ansible.builtin.include_role:
+        name: remote_mcp_doc_pack
+        tasks_from: worker
+      tags: [doc_pack_worker]

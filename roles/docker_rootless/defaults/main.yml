@@ -3,3 +3,7 @@
 
 # Automatically discover users with rootless_docker: true from managed_users
 docker_rootless_users: "{{ (managed_users | default([])) | selectattr('rootless_docker', 'defined') | selectattr('rootless_docker') | map(attribute='username') | list }}"
+
+# Set false when the caller already installed the host packages
+# (e.g. doc-worker play 01 pins docker-ce-rootless-extras).
+docker_rootless_install_packages: true

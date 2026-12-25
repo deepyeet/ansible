@@ -1,0 +1,31 @@
+---
+# remote_mcp_doc_pack defaults (U2.1b). Three plays, run in order:
+#   playbooks/doc-worker-01-host-prereqs.yml  (privileged, owner gate G-2)
+#   playbooks/doc-worker-02-image.yml         (unprivileged user)
+#   playbooks/doc-worker-03-worker.yml        (unprivileged user)
+# The worker service may run before the U2.7 rollout gate, but
+# document access stays off until that gate flips these vars.
+doc_pack_user: muse
+doc_pack_source_dir: /home/muse/workspace/dev/repos/remote-mcp
+doc_pack_source_commit: ""
+doc_pack_image_name: remote-mcp-doc-worker
+doc_pack_include_ghostscript: "0"
+doc_pack_docstore: /home/muse/.local/share/remote-mcp/docstore
+doc_pack_state_file: /home/muse/.local/share/remote-mcp/doc-worker-image.json
+doc_pack_lib_dir: /home/muse/.local/lib/remote-mcp-doc-worker
+doc_pack_config: /home/muse/.config/remote-mcp/config.json
+doc_pack_enabled: false
+doc_pack_deployment_profile: "off"
+doc_pack_default_document_access: "off"
+doc_pack_loopback_document_access: "off"
+doc_pack_principal_access: []
+doc_pack_heavy_slots: 1
+doc_pack_light_slots: 2
+doc_pack_memory: 3g
+doc_pack_cpus: "4"
+doc_pack_pids_limit: 512
+doc_pack_docker_extras_version: "5:29.1.3-1~ubuntu.24.04~noble"
+doc_pack_docker_gpg_url: https://download.docker.com/linux/ubuntu/gpg
+doc_pack_docker_gpg_sha256: "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570"
+doc_pack_subid_start: 100000
+doc_pack_subid_count: 65536
