@@ -1,6 +1,6 @@
 ---
-# muse-vm group vars (A3). Vault vars referenced here live in
-# group_vars/muse_vm/vault.yml (not in repo plaintext):
+# juju-vm group vars (A3). Vault vars referenced here live in
+# group_vars/juju_vm/vault.yml (not in repo plaintext):
 #   vault_remote_mcp_vm_token_sha256  token hash for the VM instance
 #   vault_deskgw_deploy_key           deskgw clone key (shared)
 #   vault_remote_mcp_deploy_key       remote-mcp clone key (shared)
@@ -10,8 +10,8 @@ agent_desktop_deskgw_commit: "ea4b4355c55ad131dfbee6349a9b8ca999a1c207"
 remote_mcp_repo_commit: "51b82c38a9f2321af3dce883b7748da9086727d3"
 remote_mcp_instances:
   - user: muse
-    hostname: vm-muse
-    tags: "tag:vm-muse"
+    hostname: juju-vm-mcp
+    tags: "tag:res-mcp"
     allowed_callers: ["node:muse.tail1d4696.ts.net"]
     token_sha256_var: vault_remote_mcp_vm_token_sha256
     read_write_paths: "%h"

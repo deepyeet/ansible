@@ -22,7 +22,7 @@
 - name: Assert uid 1000 (socket/env paths in group_vars assume it)
   ansible.builtin.assert:
     that: agent_desktop_uid | int == 1000
-    fail_msg: "muse uid is {{ agent_desktop_uid }}, group_vars/muse_vm paths assume 1000; fix paths first"
+    fail_msg: "muse uid is {{ agent_desktop_uid }}, group_vars/juju_vm paths assume 1000; fix paths first"
 - name: Desktop packages
   ansible.builtin.apt:
     name: "{{ agent_desktop_packages + (['tigervnc-standalone-server'] if agent_desktop_server == 'xvnc' else []) }}"

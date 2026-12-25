@@ -20,13 +20,13 @@ def render(rel, **over):
 
 class AgentDesktopTests(unittest.TestCase):
     def test_playbook_and_group_vars(self):
-        play = yaml.safe_load((ROOT / "playbooks/muse-vm.yml").read_text())
-        self.assertEqual(play[0]["hosts"], "muse_vm")
+        play = yaml.safe_load((ROOT / "playbooks/juju-vm.yml").read_text())
+        self.assertEqual(play[0]["hosts"], "juju_vm")
         roles = [r["role"] for r in play[0]["roles"]]
         self.assertEqual(roles, ["dev_toolchain", "agent_desktop",
                                  "remote_mcp"])
         gv = yaml.safe_load(
-            (ROOT / "group_vars/muse_vm/vars.yml").read_text())
+            (ROOT / "group_vars/juju_vm/vars.yml").read_text())
         inst = gv["remote_mcp_instances"][0]
         self.assertEqual(inst["hardening"], "dev")
         self.assertEqual(inst["disabled_tools"],
@@ -38,14 +38,14 @@ class AgentDesktopTests(unittest.TestCase):
         self.assertFalse(inst["legacy_migration"])
         self.assertNotIn("uid", inst)
         # Clean VM identity (P1): not the deleted WSL juju-muse node.
-        self.assertEqual(inst["hostname"], "vm-muse")
-        self.assertEqual(inst["tags"], "tag:vm-muse")
+        self.assertEqual(inst["hostname"], "juju-vm-mcp")
+        self.assertEqual(inst["tags"], "tag:res-mcp")
 
     def test_inventory_host(self):
         inv = yaml.safe_load((ROOT / "inventory.yml").read_text())
-        host = inv["all"]["hosts"]["muse_vm"]
+        host = inv["all"]["hosts"]["juju_vm"]
         self.assertEqual(host["ansible_user"], "root")
-        self.assertIn("muse_vm", inv["all"]["children"])
+        self.assertIn("juju_vm", inv["all"]["children"])
 
     def test_tasks_shared_release_and_restart_scope(self):
         text = (ROOT / "roles/agent_desktop/tasks/main.yml").read_text()

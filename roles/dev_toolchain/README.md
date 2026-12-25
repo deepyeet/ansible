@@ -1,7 +1,7 @@
 # dev_toolchain
 
 Full development toolchain for an Ubuntu 24.04 x86_64 dev VM with /dev/kvm.
-Applied via `playbooks/muse-vm.yml` (not imported from `site.yml`).
+Applied via `playbooks/juju-vm.yml` (not imported from `site.yml`).
 
 ## What it installs
 

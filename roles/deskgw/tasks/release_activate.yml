@@ -1,6 +1,6 @@
 ---
 # Release activate (A1): flip current symlink. Handler notify
-# is inert where deskgw_enabled is false (muse-vm).
+# is inert where deskgw_enabled is false (juju-vm).
 - name: Current symlink to commit release
   register: deskgw_release_link
   ansible.builtin.file:

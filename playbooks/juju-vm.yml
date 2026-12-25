@@ -1,15 +1,15 @@
 ---
-# muse-vm (Hyper-V Ubuntu 24.04 dev VM, tailnet host muse_vm):
+# juju-vm (Hyper-V Ubuntu 24.04 dev VM, tailnet host juju_vm):
 # dev toolchain + agent desktop + remote-mcp (A3, DESIGN467).
 # Deliberately NOT imported from site.yml: run explicitly.
 #
 #   export tunnel_proxy="${HTTPS_PROXY%:*}:3130"
-#   ansible-playbook playbooks/muse-vm.yml --check --diff   # dry run
-#   ansible-playbook playbooks/muse-vm.yml
+#   ansible-playbook playbooks/juju-vm.yml --check --diff   # dry run
+#   ansible-playbook playbooks/juju-vm.yml
 #   # then on the VM: verify-toolchain --emulator --docker
 # Idempotent; second run should report no changes.
-- name: muse-vm dev toolchain, agent desktop and remote-mcp
-  hosts: muse_vm
+- name: juju-vm dev toolchain, agent desktop and remote-mcp
+  hosts: juju_vm
   become: true
   vars:
     remote_mcp_enabled: true

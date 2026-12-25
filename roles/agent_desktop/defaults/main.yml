@@ -1,5 +1,5 @@
 ---
-# Agent desktop on muse-vm (A3, DESIGN467): Xvfb :90 + XFCE +
+# Agent desktop on juju-vm (A3, DESIGN467): Xvfb :90 + XFCE +
 # deskgw desktop service on a unix socket, all as user muse.
 agent_desktop_user: muse
 agent_desktop_display: ":90"

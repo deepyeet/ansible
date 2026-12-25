@@ -1,6 +1,6 @@
 # agent_desktop
 
-Agent-owned desktop on muse-vm (A3, DESIGN467): Xvfb on :90
+Agent-owned desktop on juju-vm (A3, DESIGN467): Xvfb on :90
 (1600x1000, cookie auth, no TCP listener) + XFCE session +
 deskgw desktop service on a 0600 unix socket
 (%t/deskgw/desktop.sock), all as user muse with linger. The

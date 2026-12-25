@@ -1,7 +1,7 @@
 ---
 # Release check (A1, DESIGN467): pinned release paths, clone,
 # verify, decide extraction. Shared by the Pi gateway role and
-# agent_desktop on muse-vm (include_role tasks_from). No gateway
+# agent_desktop on juju-vm (include_role tasks_from). No gateway
 # mutation happens here; the lease guard in main.yml still
 # precedes every mutation it preceded before the split.
 - name: Release dir is pinned commit (immutable per source)
