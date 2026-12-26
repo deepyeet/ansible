@@ -15,7 +15,7 @@ deskgw_install_root: /opt/deskgw
 deskgw_repo_url: "git@github.com:deepyeet/deskgw.git"
 # THE pin: the only place it is set. Not in the playbook vars: (those
 # outrank group_vars and would silently shadow a bump anywhere else).
-deskgw_repo_commit: "b3cf528949373dd242bc2761967eacd258512e47"
+deskgw_repo_commit: "32457f5064a4d9a3d6eceaacbf0665986fd90502"
 deskgw_repo_subdir: "connector/deskgw"
 # Private repo: read-only deploy key private half lives in vault as
 # vault_deskgw_deploy_key; role installs it root-only 0600 at this path
@@ -80,6 +80,7 @@ deskgw_host_rdp_binary_sha256: "{{ deskgw_ironrdp_agent_binary_sha256 }}"
 deskgw_host_rdp_password_file: "/var/lib/deskgw/host-rdp-password"  # overlay path only, 0600 deskgw
 deskgw_host_rdp_width: 1600
 deskgw_host_rdp_height: 1000
+# Owner-configurable host lease cap: default 60, code ceiling 480.
 deskgw_host_rdp_lease_max_minutes: 60
 # Owner passkey page (U11): DISABLED by default. Separate loopback
 # listener (deskgw_owner_port, default 58792) served as tailscale

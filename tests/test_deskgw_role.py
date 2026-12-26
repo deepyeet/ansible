@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-PIN = "b3cf528949373dd242bc2761967eacd258512e47"
+PIN = "32457f5064a4d9a3d6eceaacbf0665986fd90502"
 OLD_PIN = "4782591d4af6b0908ec0e266e03e1d32a27e9c39"
 
 
@@ -164,6 +164,12 @@ class DeskgwRoleTests(unittest.TestCase):
             "live host_rdp block left unchanged",
         )
         self.assertIn("not (deskgw_host_rdp_manage | bool)", when_clauses(notice))
+        # Lease cap: default stays 60, owner may raise to the 480 ceiling.
+        self.assertEqual(self.defaults["deskgw_host_rdp_lease_max_minutes"], 60)
+        validate = task_named(self.tasks, "Validate host RDP vars when enabled")
+        that = validate["ansible.builtin.assert"]["that"]
+        self.assertIn("deskgw_host_rdp_lease_max_minutes is integer", that)
+        self.assertIn("1 <= deskgw_host_rdp_lease_max_minutes <= 480", that)
 
     def test_manage_guards_host_validation_stat_assert_and_merge(self):
         guarded = [

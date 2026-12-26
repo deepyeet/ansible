@@ -315,7 +315,9 @@
           - deskgw_host_rdp_username | length > 0
           - deskgw_host_rdp_cert_sha256 is match('^[0-9a-f]{64}$')
           - deskgw_host_rdp_binary_sha256 is match('^[0-9a-f]{64}$')
-        fail_msg: "Host RDP enabled but tailnet host/username/cert+binary pins missing."
+          - deskgw_host_rdp_lease_max_minutes is integer
+          - 1 <= deskgw_host_rdp_lease_max_minutes <= 480
+        fail_msg: "Host RDP enabled but tailnet host/username/cert+binary pins missing, or lease_max_minutes outside 1..480."
       when:
         - deskgw_host_rdp_manage | bool
         - deskgw_host_rdp_enabled | bool
