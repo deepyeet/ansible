@@ -26,10 +26,35 @@ class DocPackRole(unittest.TestCase):
         self.assertEqual(defaults["doc_pack_include_ghostscript"], "0")
 
     def test_group_vars_pin_and_gate(self):
+        # U2.7 live rollout: vm-doc enabled, fail-closed defaults,
+        # exactly one full principal; role defaults stay off.
         gv = load("group_vars/juju_vm/vars.yml")
         self.assertRegex(gv["doc_pack_source_commit"], r"^[0-9a-f]{40}$")
-        self.assertIs(gv["doc_pack_enabled"], False)
-        self.assertEqual(gv["doc_pack_deployment_profile"], "off")
+        self.assertEqual(gv["doc_pack_source_commit"],
+                         gv["remote_mcp_repo_commit"])
+        self.assertIs(gv["doc_pack_enabled"], True)
+        self.assertEqual(gv["doc_pack_deployment_profile"], "vm-doc")
+        self.assertEqual(gv["doc_pack_default_document_access"], "off")
+        self.assertEqual(gv["doc_pack_loopback_document_access"], "off")
+        self.assertEqual(len(gv["doc_pack_principal_access"]), 1)
+        self.assertEqual(gv["doc_pack_principal_access"][0]["access"],
+                         "full")
+
+    def test_skip_build_when_pinned_and_rollback_var(self):
+        image = (ROLE / "tasks" / "image.yml").read_text()
+        self.assertIn("Check for already-built pinned image", image)
+        self.assertIn("doc_pack_pinned.stdout is match('^build')", image)
+        defaults = load("roles/remote_mcp_doc_pack/defaults/main.yml")
+        self.assertEqual(defaults["doc_pack_rollback_digest"], "")
+        worker = (ROLE / "tasks" / "worker.yml").read_text()
+        self.assertIn("doc_pack_rollback_digest", worker)
+
+    def test_readme_privilege_wording(self):
+        readme = (ROLE / "README.md").read_text()
+        self.assertIn("no sudo", readme)
+        self.assertIn("connects to", readme)
+        self.assertIn("vault-less", readme)
+        self.assertIn("doc_pack_rollback_digest", readme)
 
     def test_no_public_image_push(self):
         for path in ROLE.rglob("*"):

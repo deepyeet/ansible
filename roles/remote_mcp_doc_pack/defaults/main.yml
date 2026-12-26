@@ -19,6 +19,11 @@ doc_pack_deployment_profile: "off"
 doc_pack_default_document_access: "off"
 doc_pack_loopback_document_access: "off"
 doc_pack_principal_access: []
+# Explicit image rollback (U2.7): when set to a sha256:<64 hex>
+# digest already present in rootless Docker, play 03 pins the
+# worker unit to it instead of the digest recorded by play 02.
+# Empty = use the recorded digest. Rollback procedure in README.
+doc_pack_rollback_digest: ""
 doc_pack_heavy_slots: 1
 doc_pack_light_slots: 2
 doc_pack_memory: 3g
