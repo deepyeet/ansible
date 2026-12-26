@@ -1,5 +1,6 @@
 ---
-# Play 03 (unprivileged): worker user unit + document_pack config.
+# Play 03 (connects as root per inventory; work runs as
+# doc_pack_user): worker user unit + document_pack config.
 # Before the U2.7 rollout gate the worker service runs (socket
 # only, no document access) and the config block is explicitly
 # disabled/off. Rollback: systemctl --user disable --now
@@ -33,9 +34,17 @@
     src: "{{ doc_pack_state_file }}"
   register: doc_pack_state_raw
 
-- name: Record image digest
+- name: Validate rollback digest when set
+  ansible.builtin.assert:
+    that: doc_pack_rollback_digest is match('^sha256:[0-9a-f]{64}$')
+    fail_msg: "doc_pack_rollback_digest must be sha256:<64 hex> or empty."
+  when: doc_pack_rollback_digest | length > 0
+
+- name: Record image digest (explicit rollback digest wins)
   ansible.builtin.set_fact:
-    doc_pack_image_digest: "{{ (doc_pack_state_raw.content | b64decode | from_json).digest }}"
+    doc_pack_image_digest: >-
+      {{ doc_pack_rollback_digest if doc_pack_rollback_digest | length > 0
+         else (doc_pack_state_raw.content | b64decode | from_json).digest }}
 
 - name: Worker lib directory
   ansible.builtin.file:

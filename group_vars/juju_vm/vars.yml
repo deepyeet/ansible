@@ -9,7 +9,7 @@ agent_desktop_user: muse
 agent_desktop_deskgw_commit: "ea4b4355c55ad131dfbee6349a9b8ca999a1c207"
 # Bumped 2026-12-26 to live main (document pack + friction2 F1-F5 merge);
 # commit pin kept over a tag: immutable and exact, tag would need role changes.
-remote_mcp_repo_commit: "898dc127e8dc3f74d394a9fe48e00ceb3ce61347"
+remote_mcp_repo_commit: "3ba3b6ea2bf9405854f061e5409c57e12692959d"
 remote_mcp_instances:
   - user: muse
     hostname: juju-vm-mcp
@@ -50,12 +50,16 @@ remote_mcp_instances:
         go: /home/muse/.local/bin/gopls
         python: /home/muse/.local/lib/lsp/node_modules/.bin/basedpyright-langserver
         typescript: /home/muse/.local/lib/lsp/node_modules/.bin/tsc
-# Document worker (U2.1b): image built from this pinned source
-# commit; document access stays disabled/off until U2.7 rollout.
-doc_pack_source_commit: "73089fe794aedbaaee207d7a7f4c87eb8778a614"
+# Document worker (U2.7 live v1.0 rollout): image and server
+# binary built from this pinned merged-main commit. Profile
+# vm-doc; default/loopback access off (fail-closed); only the
+# operator MCP node below gets full document access. The second
+# Pi instance is untouched and stays off.
+doc_pack_source_commit: "3ba3b6ea2bf9405854f061e5409c57e12692959d"
 doc_pack_include_ghostscript: "0"
-doc_pack_enabled: false
-doc_pack_deployment_profile: "off"
+doc_pack_enabled: true
+doc_pack_deployment_profile: "vm-doc"
 doc_pack_default_document_access: "off"
 doc_pack_loopback_document_access: "off"
-doc_pack_principal_access: []
+doc_pack_principal_access:
+  - {match: "node:muse.tail1d4696.ts.net", access: "full"}
