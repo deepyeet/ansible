@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Socket smoke for the document worker (U2.1b).
 
-hello/health/capabilities, pre-cancel, fail-closed unimplemented
-op, and a secret sentinel that must not echo in any response.
+hello/health/capabilities, pre-cancel, fail-closed bogus
+source, and a secret sentinel that must not echo in any response.
 Prints one JSON summary line; exit 1 on any failed assertion.
 """
 import argparse
@@ -91,9 +91,14 @@ def main() -> int:
     frames = rpc(args.socket, request(rid, secrets={"password": SENTINEL}))
     checks["sentinel_absent"] = SENTINEL not in json.dumps(frames)
     resp = frames[-1]
-    checks["missing_op_fail_closed"] = (
+    # document_inspect is implemented since U2.2; a bogus artifact
+    # id must fail closed (any typed error) without echoing the
+    # sentinel. Pre-U2.2 images reported missing_dependency.
+    checks["bogus_source_fail_closed"] = (
         resp["ok"] is False
-        and resp["error"]["error_code"] in ("missing_dependency", "timeout"))
+        and resp["error"]["error_code"] in (
+            "missing_dependency", "timeout", "validation_failed",
+            "unsupported_format", "worker_unavailable"))
 
     rid = "smoke-deadline-" + uuid.uuid4().hex[:12]
     resp = rpc(args.socket, request(rid, deadline_ms=100))[-1]

@@ -46,6 +46,20 @@
       {{ doc_pack_rollback_digest if doc_pack_rollback_digest | length > 0
          else (doc_pack_state_raw.content | b64decode | from_json).digest }}
 
+# Enabled config validation fails closed when allowed/export
+# roots do not exist (U2.7 live finding: server crash-looped on
+# missing doc-inbox). Create them before merging config.
+- name: Document inbox/export roots
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ doc_pack_user }}"
+    group: "{{ doc_pack_user }}"
+    mode: "0700"
+  loop:
+    - "/home/{{ doc_pack_user }}/workspace/doc-inbox"
+    - "/home/{{ doc_pack_user }}/workspace/doc-export"
+
 - name: Worker lib directory
   ansible.builtin.file:
     path: "{{ doc_pack_lib_dir }}"
